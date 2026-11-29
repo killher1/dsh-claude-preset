@@ -58,13 +58,23 @@ dsh plugin --profile web add dsh-claude-preset
 
 ---
 
+## 兼容性（DeepSeek Harness 0.2.3-alpha.3）
+
+本版本适配 DSH 0.2.3-alpha.3 的工具注册表与目录结构，保持原有行为不变：
+
+1. **预设清单同步**：`@deepseek-ai/dsh-tool-office` 已更名为 `@deepseek-ai/dsh-tool-document`（工具名同步为 `document_*`），预设随之改为 `tool-document` 并补上 `tool-cordis`；`tool-fs` 仍显式设置 `applyPatch: false`，因为 Claude Code 没有 `apply_patch`。
+2. **工具描述影子改用作用域注册表**：DSH 现在按作用域注册工具，`register(tool, { when })` 的 `when` 已移除。插件继续在 `agent.ctx`（离 Agent 最近的作用域）注册影子定义以覆盖预设层的同名工具，因此无需修改 DSH 本体或其他预设。
+3. **Web 工具按 Agent 就绪状态覆写**：`web_fetch` / `web_search` 由 `dsh-tool-web` 注册在每个 Agent 的 `AgentToolRegistry` 中，只有模型路由就绪时才对该 Agent 可见。插件为每个 Agent 引入一个受控 source，仅当 provider 的注册对当前 Agent 可见时才列出覆盖描述，并在 `turn/start` 前刷新，避免出现“工具不可用但描述仍在”的情况。
+4. **子智能体描述后缀**：`subagent` / `subagent_fork` 的追加说明改为按新版 DSH 的 provider 能力动态生成（是否支持后续对话、切换路由是否丢失继承的提示缓存前缀）。
+5. **压缩流程未变**：仍继承 `BasicCompactionEngine`，替换为 Claude Code 的 9 段式压缩提示并剥离 `<analysis>` / `<summary>` 包装。
+
 ## 核心改动
 
 1. **行为系统提示词（`index.js` + `prompt-text.js`）**
    - 置空默认 `harness:identity`，并在 `deployment:persona-prefix` 中注入完整的 Claude Code 行为规范（任务处理、代码风格、谨慎执行、完整交付、沟通汇报与安全边界）。
 2. **作用域级工具描述覆盖（`index.js` + `tool-descriptions.js`）**
    - 仅在 `claude-code` 子作用域内替换 13 个核心工具的 `description`：`read`、`write`、`edit`、`glob`、`grep`、`bash`、`pwsh`、`todo_write`、`ask_user_question`、`subagent`、`subagent_fork`、`web_fetch`、`web_search`。
-   - 保留 DSH 原生的参数校验、沙箱执行器以及 `apply_patch`、`read_image`、`jobs`、`schedule`、`goal`、`workflow`、`office` 等独有能力。
+   - 保留 DSH 原生的参数校验、沙箱执行器以及 `apply_patch`、`read_image`、`jobs`、`schedule`、`goal`、`workflow`、`document` 等独有能力。
 3. **Plan Mode 规划增强（`cordis.patch.yml`）**
    - 将 `plan-mode` 的引导模板对齐 Claude Code 的计划结构（`Context` → 单一推荐方案 → 关键文件 → 复用工具 → `Verification` 验证闭环）。
 4. **9 段式上下文压缩（`compaction.js` + `cordis.patch.yml`）**
@@ -121,12 +131,22 @@ dsh plugin --profile web add dsh-claude-preset
 2. Start a new session and select **Claude Code** (`Claude Code 预设`) from the agent preset selector.
 3. The plugin is layered onto the target profile as a bundle without modifying your DSH installation directory.
 
+### Compatibility (DeepSeek Harness 0.2.3-alpha.3)
+
+This release adapts the preset to DSH 0.2.3-alpha.3 without changing its behavior:
+
+1. **Preset list**: `@deepseek-ai/dsh-tool-office` became `@deepseek-ai/dsh-tool-document` (tools renamed `document_*`), so the preset mounts `tool-document` and also adds `tool-cordis`; `tool-fs` still states `applyPatch: false` because Claude Code has no `apply_patch`.
+2. **Description shadows use scoped registration**: DSH now registers tools per scope, and `register(tool, { when })` no longer takes `when`. The plugin keeps shadowing the preset layer by registering in `agent.ctx`, the nearest scope of a bound Agent, so DSH internals and other presets stay untouched.
+3. **Web tools follow per-Agent readiness**: `dsh-tool-web` keeps `web_fetch` / `web_search` in an `AgentToolRegistry` and lists them for an Agent only while its model route is ready. The plugin includes a gated source per Agent, lists the shadowed descriptions only while the provider's registration is visible for that Agent, and refreshes it before `turn/start`.
+4. **Subagent notes**: the appended `subagent` / `subagent_fork` wording follows the current provider capabilities (follow-up conversation support, route changes losing the inherited prompt-cache prefix).
+5. **Compaction is unchanged**: it still subclasses `BasicCompactionEngine`, swaps in Claude Code's 9-section prompt, and strips the `<analysis>` / `<summary>` wrappers.
+
 ### What It Changes
 
 1. **Behavioral system prompt (`index.js` + `prompt-text.js`)**:
    - Replaces `harness:identity` with empty text and injects the adapted Claude Code prompt into `deployment:persona-prefix`.
 2. **Scoped tool-description shadowing (`index.js` + `tool-descriptions.js`)**:
-   - Shadows descriptions on each `claude-code` agent's child scope (`agent.ctx.tools.register`) for 13 tools: `read`, `write`, `edit`, `glob`, `grep`, `bash`, `pwsh`, `todo_write`, `ask_user_question`, `subagent`, `subagent_fork`, `web_fetch`, `web_search`, while keeping DSH-only tools (`apply_patch`, `read_image`, `jobs`, `schedule`, `goal`, `workflow`, `office`, etc.) untouched.
+   - Shadows descriptions on each `claude-code` agent's child scope (`agent.ctx.tools.register`) for 13 tools: `read`, `write`, `edit`, `glob`, `grep`, `bash`, `pwsh`, `todo_write`, `ask_user_question`, `subagent`, `subagent_fork`, `web_fetch`, `web_search`, while keeping DSH-only tools (`apply_patch`, `read_image`, `jobs`, `schedule`, `goal`, `workflow`, `document`, etc.) untouched.
 3. **Plan mode (`cordis.patch.yml`)**:
    - Incorporates Claude Code's plan-writing structure (`Context`, single recommended approach, critical files, reused utilities, `Verification`) while preserving DSH's `exit_plan_mode` / `ask_user_question` / `todo_write` mechanics.
 4. **Context compaction (`compaction.js` + `cordis.patch.yml`)**:
@@ -134,7 +154,7 @@ dsh plugin --profile web add dsh-claude-preset
 
 ### Known Caveat (`glob` / `grep` overflow spill files)
 
-`dsh-tool-fs-search`'s `tools/post-execute` hook saves over-cap results to a spill file only when `ctx.tools.get(exec.name, exec.agent) === tool` (exact object identity with the unshadowed `ToolDefinition`). Because `glob` and `grep` are shadowed with updated descriptions on `agent.ctx`, inline result caps remain enforced via `output.render`, while overflow spill-file creation is bypassed.
+`dsh-tool-fs-search`'s post-execute hook saves over-cap results to a spill file only when `exec.definition === tool` (exact object identity with its own unshadowed `ToolDefinition`). Because `glob` and `grep` are shadowed with updated descriptions on `agent.ctx`, inline result caps remain enforced via `output.render`, while overflow spill-file creation is bypassed.
 
 ### Prompt Provenance
 

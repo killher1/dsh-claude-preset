@@ -4,17 +4,29 @@
  * DeepSeek Harness's exact tool schemas and execution semantics.
  *
  * Each builder accepts the underlying `ToolDefinition` from the preset scope
- * so conditional runtime notes (such as subagent route-selection hints) can be
- * preserved without hardcoding deployment config.
+ * so conditional runtime notes (such as subagent follow-up and route hints)
+ * can be preserved without hardcoding deployment config.
  * @module dsh-claude-preset
  */
 
-/** Preserve trailing route/model-selection sentences appended by `dsh-tool-subagent`. */
-function extractSubagentRouteSuffix(baseDescription) {
+/**
+ * Preserve the follow-up and route facts `dsh-tool-subagent` derives from its
+ * provider capabilities: a backend that keeps no follow-up conversation, and a
+ * child model route that would lose the inherited prompt-cache prefix.
+ * @param baseDescription - the provider's own tool description.
+ */
+function dynamicSubagentNotes(baseDescription) {
   if (typeof baseDescription !== 'string') return '';
-  const marker = ' Omit `provider`,';
-  const idx = baseDescription.indexOf(marker);
-  return idx >= 0 ? '\n\n' + baseDescription.slice(idx + 1).trim() : '';
+  const notes = [];
+  if (baseDescription.includes('This backend does not accept follow-up messages.')) {
+    notes.push('This backend does not accept follow-up messages.');
+  } else if (baseDescription.includes('Use `send_message` to steer it while running or continue its conversation after it finishes.')) {
+    notes.push('Use `send_message` to steer it while running or continue its conversation after it finishes.');
+  }
+  if (baseDescription.includes('Changing the route can prevent provider-side reuse of the inherited conversation prefix.')) {
+    notes.push('Changing the route can prevent provider-side reuse of the inherited conversation prefix.');
+  }
+  return notes.length === 0 ? '' : '\n\n' + notes.join(' ');
 }
 
 const READ_DESCRIPTION = `Reads a UTF-8 text file from the local filesystem. You can access any file directly by using this tool.
@@ -178,10 +190,10 @@ const ASK_USER_QUESTION_DESCRIPTION = `Ask the user a concise question when you 
 Usage notes:
 - Reserve this for decisions where the user's answer changes what you do next — not for choices with a conventional default or facts you can verify in the codebase yourself. In those cases pick the obvious option, mention it in your response, and proceed.
 - Plan mode note: Once in plan mode, use this tool to clarify requirements or choose between approaches BEFORE finalizing your plan. Do NOT use this tool to ask "Is my plan ready?", "Should I proceed?", or otherwise reference "the plan" in questions — the user cannot see the plan until you call \`exit_plan_mode\` for approval.
-- Question ids must be unique within a call. An omitted question id in the response means the user skipped that question; ask only when you cannot proceed without an answer.`;
+- Question ids must be unique within a call. An answer item with empty \`selected\` and no custom answer means the user skipped that question: continue without it, do not ask it again, and do not treat the skip as permission.`;
 
 function buildSubagentDescription(baseDef) {
-  const core = `Launch an independently managed fresh subagent with no memory of prior runs, and immediately return its name. If you are still online when it finishes, the runtime automatically delivers its completion notice (which includes the final answer unless the child sent you a message just before finishing). Use \`send_message\` to steer it while running or continue its conversation after it finishes.
+  const core = `Launch an independently managed fresh subagent with no memory of prior runs, and immediately return its name. If you are still online when it finishes, the runtime automatically delivers its completion notice (which includes the final answer unless the child sent you a message just before finishing).
 
 ## When to use & usage notes
 - Use \`subagent\` when a task matches a specialized subagent role, for parallelizing independent open-ended investigations, or to protect the main context window from noisy intermediate outputs. Avoid duplicating work subagents are already doing.
@@ -189,11 +201,11 @@ function buildSubagentDescription(baseDef) {
 - Never delegate understanding: don't write "based on your findings, fix the bug" or "based on the research, implement it." Write prompts that prove you understood (file paths, line numbers, what specifically to change).
 - Launch independent subagents in parallel in a single assistant message, then continue other useful work or end your turn when only waiting remains — do NOT sleep or poll. Never fabricate or predict results before the completion notification arrives.
 - When the agent finishes, its final report is not directly visible to the user — send a concise summary of verified results to the user. Trust but verify: when an agent writes or edits code, inspect the actual changes before reporting completion.`;
-  return core + extractSubagentRouteSuffix(baseDef?.description);
+  return core + dynamicSubagentNotes(baseDef?.description);
 }
 
 function buildSubagentForkDescription(baseDef) {
-  const core = `Fork yourself into a subagent that inherits all completed turns of this conversation (it does not see the current in-flight turn) and shares your prompt cache. Returns its name immediately and delivers a completion notification automatically; use \`send_message\` to steer it while running or continue it after completion.
+  const core = `Fork yourself into a subagent that inherits all completed turns of this conversation (it does not see the current in-flight turn) and shares your prompt cache. Returns its name immediately and delivers a completion notification automatically.
 
 ## When to fork
 - Fork when the intermediate tool output isn't worth keeping in your context — the criterion is "will I need this output again", not task size. Fork open-ended questions, and launch parallel forks in one message when research splits into independent questions. A fork beats a fresh subagent here because it inherits context and shares your prompt cache.
@@ -201,10 +213,10 @@ function buildSubagentForkDescription(baseDef) {
 - **Don't race**: After launching a fork, you know nothing about what it found. Never fabricate or predict fork results in any format. If the user asks before the notification lands, report that the fork is still running — give status, not a guess.
 - **Writing a fork prompt**: Because the fork already sees completed turns, write the prompt as a *directive* — what to do, what's in scope, what's out of scope, and what another agent owns. Don't re-explain background.
 - **Trust but verify**: The fork's report is not shown directly to the user; summarize verified outcomes back to the user and verify code edits before reporting completion.`;
-  return core + extractSubagentRouteSuffix(baseDef?.description);
+  return core + dynamicSubagentNotes(baseDef?.description);
 }
 
-const WEB_FETCH_DESCRIPTION = `Fetch the content of a specific HTTP(S) URL and return it decoded to text/markdown.
+const WEB_FETCH_DESCRIPTION = `Fetch the content of a specific HTTP(S) URL and return it decoded to text.
 
 Usage notes:
 - The \`url\` must be a fully-formed valid HTTP(S) URL.
@@ -249,7 +261,7 @@ export const TOOL_DESCRIPTION_BUILDERS = Object.freeze({
  * Preset-level `tool:*` prompt sections whose guidance is superseded by the
  * shadowed tool descriptions above. Shadowed to empty text in `agent.ctx`
  * while keeping DSH-only sections (such as `tool:apply_patch`, `tool:goal`,
- * `tool:schedule`, `tool:subagent`, `tool:office`, etc.) intact.
+ * `tool:schedule`, `tool:subagent`, `tool:document`, etc.) intact.
  */
 export const SHADOWED_PROMPT_SECTIONS = Object.freeze([
   { name: 'tool:read', orderKey: 'TOOL_READ' },

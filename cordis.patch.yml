@@ -1,10 +1,12 @@
 # Claude Code agent preset: one `@deepseek-ai/dsh-agent-preset` declaration
 # inserted after the web patch.
 #
-# The plugin list follows the shipped `standard` preset so tool execution,
-# sandboxing, delegation, and runtime context stay as they are, while adapting:
+# The plugin list follows the shipped `standard` preset of DeepSeek Harness
+# 0.2.3 so tool execution, sandboxing, delegation, and runtime context stay as
+# they are, while adapting:
 # - `claude-code-prompt`: replaces `harness:identity` / `persona` and shadows
-#   13 core tool descriptions in each bound agent's child scope (`agent.ctx`)
+#   the Claude Code tool descriptions in each bound agent's child scope
+#   (`agent.ctx`); Web tools follow the provider's per-Agent registration
 # - `plan-mode`: uses Claude Code's structured planning guidance
 # - `compaction-claude-code`: uses Claude Code's 9-section compaction prompt
 - insert:
@@ -134,10 +136,12 @@
             config:
               fetch: true
               searchTimeoutMs: 60000
+          - id: tool-cordis
+            name: '@deepseek-ai/dsh-tool-cordis'
           - id: present
             name: '@deepseek-ai/dsh-tool-present'
-          - id: tool-office
-            name: '@deepseek-ai/dsh-tool-office'
+          - id: tool-document
+            name: '@deepseek-ai/dsh-tool-document'
           - id: tool-plugin-manager
             name: '@deepseek-ai/dsh-plugin-manager/tools'
             disabled: !!js "!ctx.get('profileContext')"
