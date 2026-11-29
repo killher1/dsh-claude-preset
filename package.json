@@ -1,6 +1,6 @@
 {
   "name": "dsh-claude-preset",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "Claude Code agent preset for DeepSeek Harness",
   "keywords": [
     "dsh",
