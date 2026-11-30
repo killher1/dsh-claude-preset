@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Claude Code preset",
-    "description": "Adds an agent preset adapting Claude Code's behavioral system prompt, 13 core tool descriptions, Plan Mode planning structure, and 9-section context compaction for DeepSeek Harness, while keeping native tool execution, sandboxing, delegation, and runtime context intact. Pick it from the agent preset roster when starting a session."
+    "description": "Adds two agent presets adapting [CC]'s behavioral system prompt, 13 core tool descriptions, Plan Mode planning structure, and 9-section context compaction for [DSH]: the direct-call preset and a PTC preset where `run_code` is the only directly callable tool. Native tool execution, sandboxing, delegation, and runtime context stay intact."
   }
 }

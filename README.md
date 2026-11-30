@@ -5,6 +5,8 @@
 为 [DeepSeek Harness (DSH)](https://github.com/deepseek-ai/deepseek-harness) 打造的 **Claude Code 智能体预设插件**。  
 将 Claude Code 的行为系统提示词、13 项核心工具描述、Plan Mode 规划结构与 9 段式上下文压缩无缝接入 DSH，同时保留 DSH 原生的沙箱策略、扩展工具与运行时上下文。
 
+提供两个预设：**`Claude Code`**（直接调用工具）与 **`Claude Code (PTC)`**（程序化工具调用，`run_code` 是唯一可直接调用的工具）。
+
 ---
 
 ## 实测对比（DeepSeek V4.1 1017）
@@ -49,7 +51,7 @@ dsh plugin --profile web add dsh-claude-preset
 ### 启用插件
 
 1. 安装完成后，**重启 `dsh web`**（或重启 DSH 服务），让 Host 与浏览器客户端加载新插件。
-2. 新建会话时，在智能体预设（Preset）下拉列表中选择 **「Claude Code 预设」** 即可生效。
+2. 新建会话时，在智能体预设（Preset）下拉列表中选择 **「Claude Code 预设」**（直接调用）或 **「Claude Code (PTC) 预设」**（程序化调用）即可生效。
 3. 插件以 bundle layer 形式挂载到目标 profile，**不会修改 DSH 本体安装目录**，其他预设保持完全独立。
 
 > **注意**：
@@ -69,6 +71,8 @@ dsh plugin --profile web add dsh-claude-preset
    - 将 `plan-mode` 的引导模板对齐 Claude Code 的计划结构（`Context` → 单一推荐方案 → 关键文件 → 复用工具 → `Verification` 验证闭环）。
 4. **9 段式上下文压缩（`compaction.js` + `cordis.patch.yml`）**
    - 在隔离的 `compaction` 分组内继承 `BasicCompactionEngine`，保留 DSH 压缩阈值与检查点锁，将压缩指令替换为 Claude Code 9 段式结构化摘要，并自动剥离 `<analysis>...</analysis>` 过程草稿。
+5. **PTC 模式预设 `claude-code-ptc`（`cordis.patch.yml` + `prompt-text.js` + `tool-descriptions.js`）**
+   - 预设层挂载 `@deepseek-ai/dsh-tool-executor-ptc`，并禁用 `workflow-ptc` / `tool-workflow`，使 `run_code` 成为唯一可直接调用的工具，其余工具全部变成程序内的 SDK 绑定。
 
 ---
 
@@ -78,6 +82,8 @@ dsh plugin --profile web add dsh-claude-preset
 
 A **Claude Code agent preset plugin** for [DeepSeek Harness (DSH)](https://github.com/deepseek-ai/deepseek-harness).  
 It ports Claude Code's behavioral system prompt, 13 core tool descriptions, Plan Mode structure, and 9-section context compaction into DSH while keeping DSH's native sandbox policies, extended tools, and runtime context intact.
+
+It ships two presets: **`Claude Code`** (direct tool calls) and **`Claude Code (PTC)`** (programmatic tool calling, where `run_code` is the only directly callable tool).
 
 ### Benchmark (DeepSeek V4.1 1017)
 
@@ -118,7 +124,7 @@ dsh plugin --profile web add dsh-claude-preset
 #### Enable the Preset
 
 1. Restart `dsh web` (or your DSH host) so both the host and browser client load the plugin.
-2. Start a new session and select **Claude Code** (`Claude Code 预设`) from the agent preset selector.
+2. Start a new session and select **Claude Code** (`Claude Code 预设`, direct calls) or **Claude Code (PTC)** (`Claude Code (PTC) 预设`, programmatic calls) from the agent preset selector.
 3. The plugin is layered onto the target profile as a bundle without modifying your DSH installation directory.
 
 ### What It Changes
@@ -131,10 +137,8 @@ dsh plugin --profile web add dsh-claude-preset
    - Incorporates Claude Code's plan-writing structure (`Context`, single recommended approach, critical files, reused utilities, `Verification`) while preserving DSH's `exit_plan_mode` / `ask_user_question` / `todo_write` mechanics.
 4. **Context compaction (`compaction.js` + `cordis.patch.yml`)**:
    - Subclasses `BasicCompactionEngine` inside the isolated `compaction` group (`isolate: { compaction: true, toolResultPruner: true }`) to swap in Claude Code's 9-section compaction prompt, stripping `<analysis>...</analysis>` and unwrapping `<summary>...</summary>`.
-
-### Known Caveat (`glob` / `grep` overflow spill files)
-
-`dsh-tool-fs-search`'s `tools/post-execute` hook saves over-cap results to a spill file only when `ctx.tools.get(exec.name, exec.agent) === tool` (exact object identity with the unshadowed `ToolDefinition`). Because `glob` and `grep` are shadowed with updated descriptions on `agent.ctx`, inline result caps remain enforced via `output.render`, while overflow spill-file creation is bypassed.
+5. **PTC preset `claude-code-ptc` (`cordis.patch.yml` + `prompt-text.js` + `tool-descriptions.js`)**:
+   - Mounts `@deepseek-ai/dsh-tool-executor-ptc` and disables `workflow-ptc` / `tool-workflow` in the preset layer, making `run_code` the only directly callable tool; every other tool becomes an SDK binding inside the program.
 
 ### Prompt Provenance
 

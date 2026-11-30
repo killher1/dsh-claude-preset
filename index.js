@@ -17,8 +17,8 @@
  * @module dsh-claude-preset
  */
 
-import { CLAUDE_CODE_PROMPT } from './prompt-text.js';
-import { SHADOWED_PROMPT_SECTIONS, TOOL_DESCRIPTION_BUILDERS } from './tool-descriptions.js';
+import { CLAUDE_CODE_PROMPT, buildPtcPrompt } from './prompt-text.js';
+import { shadowedSectionsFor, TOOL_DESCRIPTION_BUILDERS } from './tool-descriptions.js';
 
 /** Cordis plugin name. */
 export const name = 'claude-code-prompt';
@@ -26,7 +26,32 @@ export const name = 'claude-code-prompt';
 /** The prompt registry this row contributes to. */
 export const inject = ['systemPrompt'];
 
-const PRESET_ID = 'claude-code';
+/**
+ * Row config: `{ presetId }`. Deliberately no `Config` schema export:
+ * cordis passes raw config through unchanged when a plugin declares none,
+ * and a hand-written object would be read as a schemastery standard schema
+ * and rejected. `apply()` defaults and validates the value itself.
+ */
+
+/** The direct-call preset this bundle declares. */
+export const PRESET_DIRECT = 'claude-code';
+
+/** The PTC preset: `run_code` is the only directly callable tool. */
+export const PRESET_PTC = 'claude-code-ptc';
+
+/** Every preset id this plugin renders a prompt for. */
+const PRESET_IDS = new Set([PRESET_DIRECT, PRESET_PTC]);
+
+/**
+ * Resolve the behavioral prompt for one preset.
+ * PTC swaps the direct-call statements for program-nested-call statements;
+ * everything else in the text is identical.
+ * @param presetId - the composed preset id of the agent scope.
+ * @returns the prompt text to install in `deployment:persona-prefix`.
+ */
+function promptFor(presetId) {
+  return presetId === PRESET_PTC ? buildPtcPrompt() : CLAUDE_CODE_PROMPT;
+}
 
 /** Safely invoke a Cordis disposer even if its owning scope has already unwound. */
 function safeDispose(dispose) {
@@ -42,7 +67,15 @@ function safeDispose(dispose) {
  * Register the Claude Code prompt sections and scoped tool-description shadows.
  * @param ctx - an agent-scope context owned by the selected preset revision.
  */
-export function apply(ctx) {
+export function apply(ctx, config = {}) {
+  const presetId = typeof config?.presetId === 'string' && config.presetId.length > 0
+    ? config.presetId
+    : PRESET_DIRECT;
+  if (!PRESET_IDS.has(presetId)) {
+    throw new Error('claude-code-prompt: unknown presetId ' + JSON.stringify(presetId)
+      + '; expected one of ' + [...PRESET_IDS].join(', '));
+  }
+
   // Empty text is dropped at render, so this only removes the harness identity line.
   ctx.effect(() => ctx.systemPrompt.section({
     name: 'harness:identity',
@@ -54,7 +87,7 @@ export function apply(ctx) {
     name: 'deployment:persona-prefix',
     order: ctx.systemPrompt.getSectionOrder('DEPLOYMENT_PERSONA_PREFIX'),
     // Literal prose: the text is shipped verbatim, so no {{variable}} scanning.
-    text: CLAUDE_CODE_PROMPT,
+    text: promptFor(presetId),
     interpolate: false,
   }), 'claude-code-prompt.persona()');
 
@@ -76,7 +109,7 @@ export function apply(ctx) {
     };
 
     const withPresetKey = async (fn) => {
-      const lease = await shadowCtx.agentPresets.acquireScope(PRESET_ID);
+      const lease = await shadowCtx.agentPresets.acquireScope(presetId);
       try {
         if (disposed) return undefined;
         return await fn(lease.key);
@@ -109,9 +142,10 @@ export function apply(ctx) {
       entry.sections.length = 0;
     };
 
+    const sectionsToShadow = shadowedSectionsFor(presetId);
     const applySections = (agent, entry) => {
       if (entry.sections.length > 0) return;
-      for (const { name: sectionName, orderKey } of SHADOWED_PROMPT_SECTIONS) {
+      for (const { name: sectionName, orderKey } of sectionsToShadow) {
         try {
           const dispose = agent.ctx.systemPrompt.section({
             name: sectionName,
@@ -131,7 +165,7 @@ export function apply(ctx) {
       try {
         for (const agent of agents) {
           if (disposed) return;
-          if (shadowCtx.agentPresets.composedPreset(agent.ctx) !== PRESET_ID) {
+          if (!PRESET_IDS.has(shadowCtx.agentPresets.composedPreset(agent.ctx))) {
             detachAgent(agent);
             continue;
           }
@@ -184,7 +218,7 @@ export function apply(ctx) {
       if (disposed || event?.type !== 'agent-preset/selected') return;
       const agent = shadowCtx.agents.get(session.id);
       if (agent === undefined) return;
-      if (shadowCtx.agentPresets.composedPreset(agent.ctx) !== PRESET_ID) {
+      if (!PRESET_IDS.has(shadowCtx.agentPresets.composedPreset(agent.ctx))) {
         syncing++;
         try {
           detachAgent(agent);
@@ -208,7 +242,7 @@ export function apply(ctx) {
         syncing++;
         try {
           for (const agent of [...tracked.keys()]) {
-            if (shadowCtx.agentPresets.composedPreset(agent.ctx) !== PRESET_ID) {
+            if (!PRESET_IDS.has(shadowCtx.agentPresets.composedPreset(agent.ctx))) {
               detachAgent(agent);
             } else {
               remaining.push(agent);
@@ -249,7 +283,7 @@ export function apply(ctx) {
     queueMicrotask(() => {
       if (disposed) return;
       const live = shadowCtx.agents.list().filter(
-        (agent) => shadowCtx.agentPresets.composedPreset(agent.ctx) === PRESET_ID,
+        (agent) => PRESET_IDS.has(shadowCtx.agentPresets.composedPreset(agent.ctx)),
       );
       if (live.length === 0) return;
       void enqueue(() => withPresetKey((key) => syncAgentsWithKey(live, key))).catch((error) => {

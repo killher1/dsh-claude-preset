@@ -1,7 +1,7 @@
 {
   "name": "dsh-claude-preset",
-  "version": "1.0.1",
-  "description": "Claude Code agent preset for DeepSeek Harness",
+  "version": "1.1.0",
+  "description": "[CC] agent presets for [DSH] — direct-call and programmatic (PTC) tool calling",
   "keywords": [
     "dsh",
     "dsh-plugin",

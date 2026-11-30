@@ -262,3 +262,21 @@ export const SHADOWED_PROMPT_SECTIONS = Object.freeze([
   { name: 'tool:web_fetch', orderKey: 'TOOL_WEB_FETCH' },
   { name: 'tool:web_search', orderKey: 'TOOL_WEB_SEARCH' },
 ]);
+
+/**
+ * Preset-aware section shadowing.
+ *
+ * The direct-call preset shadows every section above: its own tool
+ * descriptions carry the same guidance, so the DSH one-liners would only
+ * repeat it. PTC mode keeps them, because they name the *tool choice* rule
+ * (use `read`, not `cat`) that still applies inside a program, while the SDK
+ * section supplies only the schema. The two web sections are the exception:
+ * `web_search`/`web_fetch` guidance is already folded into the ported
+ * descriptions, and DSH's versions talk about direct calls.
+ * @param presetId - the composed preset id of the agent scope.
+ * @returns the section names to shadow to empty text in that scope.
+ */
+export function shadowedSectionsFor(presetId) {
+  if (presetId !== 'claude-code-ptc') return SHADOWED_PROMPT_SECTIONS;
+  return SHADOWED_PROMPT_SECTIONS.filter(({ name }) => name === 'tool:web_fetch' || name === 'tool:web_search');
+}

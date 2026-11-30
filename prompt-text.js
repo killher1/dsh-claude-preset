@@ -148,3 +148,84 @@ Terse command-style prompts produce shallow, generic work.
 Only use emojis if the user explicitly requests it. Avoid using emojis in all communication unless asked.
 
 Do not use a colon before tool calls. Your tool calls may not be shown directly in the output, so text like "Let me read the file:" followed by a read tool call should just be "Let me read the file." with a period.`
+
+/**
+ * The [DSH] PTC-mode variant of the same behavioral prompt.
+ *
+ * PTC mode (`@deepseek-ai/dsh-tool-executor-ptc`) makes `run_code` the only
+ * directly callable tool: every other tool becomes an SDK binding invoked from
+ * inside the program. Only the statements that describe *how* tools are called
+ * change; every behavioral rule, style rule, and safety boundary is the same
+ * text as `CLAUDE_CODE_PROMPT`.
+ *
+ * Replacements are asserted: a drift in `CLAUDE_CODE_PROMPT` that removes one
+ * of the anchor strings throws at call time instead of silently shipping a
+ * half-adapted prompt.
+ */
+
+/** Apply one `[before, after]` rewrite, asserting the anchor still exists. */
+function ptcRewrite(source, before, after, label) {
+  if (!source.includes(before)) {
+    throw new Error('dsh-claude-preset: PTC adaptation anchor missing (' + label + ')');
+  }
+  return source.replace(before, after);
+}
+
+/**
+ * Build the PTC-mode prompt from the ported [CC] prompt.
+ * @param base - the direct-call prompt to adapt; defaults to the shipped text.
+ * @returns the same behavior rules, phrased for `run_code` programs.
+ */
+export function buildPtcPrompt(base = CLAUDE_CODE_PROMPT) {
+  let text = base;
+
+  // 1. Permission wording: a direct call becomes a nested call that throws.
+  text = ptcRewrite(
+    text,
+    " - Tools run behind a user-selected permission mode; a denied call means the user declined it — adjust, don't retry verbatim.",
+    ' - Every tool runs inside your `run_code` program under a user-selected permission mode. A rejected nested call throws `ToolCallError`: read its `message`, adjust your approach, and do not retry the same call verbatim.',
+    'harness.permission',
+  );
+
+  // 2. Parallelism: "one response" becomes "one program".
+  text = ptcRewrite(
+    text,
+    ' - Prefer the dedicated file and search tools over shell commands when one fits. Independent tool calls can run in parallel in one response.',
+    ' - Prefer the dedicated file and search tools over shell commands when one fits. Inside a program, independent read-only calls may overlap under `Promise.all`; sequence calls whose arguments depend on earlier results with `await`.',
+    'harness.parallel',
+  );
+
+  // 3. The permission paragraph judges a direct attempt; name the nested call.
+  text = ptcRewrite(
+    text,
+    'Tools are executed in a user-selected permission mode. When you attempt to call a tool that is not automatically allowed by the user\'s permission mode or permission settings, the user is prompted to approve or deny the execution.',
+    'Tools are executed in a user-selected permission mode. When a nested call inside your program is not automatically allowed by the user\'s permission mode or permission settings, the user is prompted to approve or deny that call, and it throws if denied.',
+    'harness.permission-paragraph',
+  );
+
+  // 4. Tool usage: parallel direct calls become parallel nested calls.
+  text = ptcRewrite(
+    text,
+    'You can call multiple tools in a single response. If you intend to call multiple tools and there are no dependencies between them, make all independent tool calls in parallel. Maximize use of parallel tool calls where possible to increase efficiency. However, if some tool calls depend on previous calls to inform dependent values, do NOT call these tools in parallel and instead call them sequentially. For instance, if one operation must complete before another starts, run these operations sequentially instead.',
+    'You can make multiple tool calls inside one program. If there are no dependencies between them, overlap the read-only ones under `Promise.all`; calls that change state run one at a time, in submission order. If some calls depend on earlier results, await them in order instead of starting them together.',
+    'tool-usage.parallel',
+  );
+
+  // 5. Subagents are bindings, and a launch returns before the work finishes.
+  text = ptcRewrite(
+    text,
+    "Use the subagent tool with specialized agents when the task at hand matches the agent's description, and subagent_fork to continue a task with this conversation's context.",
+    'Call the `subagent` binding with specialized agents when the task at hand matches the agent\'s description, and `subagent_fork` to continue a task with this conversation\'s context. A launch returns the agent\'s name immediately; its completion arrives later as a new turn.',
+    'tool-usage.subagent',
+  );
+
+  // 6. The colon rule targets the text before a visible call; that call is now `run_code`.
+  text = ptcRewrite(
+    text,
+    'Do not use a colon before tool calls. Your tool calls may not be shown directly in the output, so text like "Let me read the file:" followed by a read tool call should just be "Let me read the file." with a period.',
+    'Do not use a colon before a `run_code` call. The call may not be shown directly in the output, so text like "Let me read the file:" followed by the call should just be "Let me read the file." with a period.',
+    'style.colon',
+  );
+
+  return text;
+}
