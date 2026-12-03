@@ -2,7 +2,10 @@
  * Claude Code agent preset: replaces the deployment persona and the harness
  * identity line with the prompt this bundle ships, and shadows DeepSeek Harness
  * tools that have Claude Code equivalents on each bound agent's child scope
- * (`agent.ctx.tools.register`) while leaving DSH-only tools and sections intact.
+ * (`agent.ctx.tools.register`) while leaving DSH-only tools and `glob`/`grep`
+ * intact (so `dsh-tool-fs-search` retains exact `ToolDefinition` object
+ * identity for overflow spill files, while `pwsh`/`bash` merge additively
+ * onto DSH's native descriptions).
  *
  * Why `agent.ctx` instead of the preset scope: every plugin inside
  * `preset-claude-code` shares one preset scope layer, so registering duplicate
@@ -13,12 +16,16 @@
  *
  * `complete` stays false on purpose. A complete section suppresses every other
  * section, including DSH-only capabilities (apply_patch, goal, schedule, jobs,
- * workflow, office) that Claude Code never had.
+ * workflow) that Claude Code never had.
  * @module dsh-claude-preset
  */
 
 import { CLAUDE_CODE_PROMPT } from './prompt-text.js';
-import { SHADOWED_PROMPT_SECTIONS, TOOL_DESCRIPTION_BUILDERS } from './tool-descriptions.js';
+import {
+  SEARCH_TOOLS_GUIDANCE,
+  SHADOWED_PROMPT_SECTIONS,
+  TOOL_DESCRIPTION_BUILDERS,
+} from './tool-descriptions.js';
 
 /** Cordis plugin name. */
 export const name = 'claude-code-prompt';
@@ -57,6 +64,17 @@ export function apply(ctx) {
     text: CLAUDE_CODE_PROMPT,
     interpolate: false,
   }), 'claude-code-prompt.persona()');
+
+  ctx.effect(() => {
+    const searchOrder = ctx.systemPrompt.getSectionOrder('TOOL_GREP')
+      ?? ctx.systemPrompt.getSectionOrder('DEPLOYMENT_PERSONA_PREFIX');
+    return ctx.systemPrompt.section({
+      name: 'claude-code:search-guidance',
+      order: searchOrder,
+      text: SEARCH_TOOLS_GUIDANCE,
+      interpolate: false,
+    });
+  }, 'claude-code-prompt.search-guidance()');
 
   ctx.inject(['tools', 'agents', 'agentPresets'], (shadowCtx) => {
     /** Map<Agent, { tools: Map<string, { baseDef, dispose }>, sections: Array<() => void>, cleanupRegistered: boolean }> */
@@ -113,9 +131,14 @@ export function apply(ctx) {
       if (entry.sections.length > 0) return;
       for (const { name: sectionName, orderKey } of SHADOWED_PROMPT_SECTIONS) {
         try {
+          const order = shadowCtx.systemPrompt.getSectionOrder(orderKey);
+          if (order === undefined) {
+            shadowCtx.logger.warn(`claude-code-prompt: unknown section order key "${orderKey}" for "${sectionName}"; skipping shadow`);
+            continue;
+          }
           const dispose = agent.ctx.systemPrompt.section({
             name: sectionName,
-            order: shadowCtx.systemPrompt.getSectionOrder(orderKey),
+            order,
             text: '',
           });
           entry.sections.push(dispose);

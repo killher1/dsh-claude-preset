@@ -3,7 +3,7 @@
 > **中文** | [English](#english)
 
 为 [DeepSeek Harness (DSH)](https://github.com/deepseek-ai/deepseek-harness) 打造的 **Claude Code 智能体预设插件**。  
-将 Claude Code 的行为系统提示词、13 项核心工具描述、Plan Mode 规划结构与 9 段式上下文压缩无缝接入 DSH，同时保留 DSH 原生的沙箱策略、扩展工具与运行时上下文。
+将 Claude Code 的行为系统提示词、11 项核心工具描述（其中 `pwsh`/`bash` 采用原生描述 + 追加合并，保留沙箱与提权规则；`glob`/`grep` 保持原生以保留溢出写盘）、Plan Mode 规划结构与 9 段式上下文压缩无缝接入 DSH，同时保留 DSH 原生的沙箱策略、扩展工具与运行时上下文。
 
 ---
 
@@ -55,6 +55,18 @@ dsh plugin --profile web add dsh-claude-preset
 > **注意**：
 > - `dsh plugin` 底层调用 `pnpm`，若未安装请先执行 `npm install -g pnpm`。
 > - 若使用 **DSH 桌面端（Electron）**，`dsh plugin --profile desktop` 会提示由桌面端独立管理，请在桌面端界面内的插件管理 / 插件市场中安装。
+> - 如需在本地自行打补丁且避免随 npm 自动更新被覆盖，请锁定版本安装：`dsh plugin add dsh-claude-preset@1.0.2`。
+
+---
+
+## 关闭上下文压缩（与 `billion-context` 等插件兼容）
+
+如果同时使用了 `billion-context` 等其他上下文压缩/管理插件，可以单独关闭本预设内置的上下文压缩（含 `tool-result-pruner` 与 9 段式压缩），避免重复压缩：
+
+- **环境变量（推荐，可直接在启动 DSH 前设置）**：
+  - `DSH_CLAUDE_PRESET_DISABLE_COMPACTION=1`（或 `DSH_CLAUDE_PRESET_COMPACTION=false`）
+- **插件配置**：
+  - 在 `compaction-basic` 配置中设置 `enabled: false`（完全关闭本插件挂载）或 `auto: false`（仅关闭自动触发，保留 `/compact`）。
 
 ---
 
@@ -62,13 +74,15 @@ dsh plugin --profile web add dsh-claude-preset
 
 1. **行为系统提示词（`index.js` + `prompt-text.js`）**
    - 置空默认 `harness:identity`，并在 `deployment:persona-prefix` 中注入完整的 Claude Code 行为规范（任务处理、代码风格、谨慎执行、完整交付、沟通汇报与安全边界）。
+   - 通过独立系统提示词小节（`claude-code:search-guidance`）注入 `glob` / `grep` 的搜索规范。
 2. **作用域级工具描述覆盖（`index.js` + `tool-descriptions.js`）**
-   - 仅在 `claude-code` 子作用域内替换 13 个核心工具的 `description`：`read`、`write`、`edit`、`glob`、`grep`、`bash`、`pwsh`、`todo_write`、`ask_user_question`、`subagent`、`subagent_fork`、`web_fetch`、`web_search`。
-   - 保留 DSH 原生的参数校验、沙箱执行器以及 `apply_patch`、`read_image`、`jobs`、`schedule`、`goal`、`workflow`、`office` 等独有能力。
+   - 仅在 `claude-code` 子作用域内覆盖 11 个工具的 `description`：`read`、`write`、`edit`、`bash`、`pwsh`、`todo_write`、`ask_user_question`、`subagent`、`subagent_fork`、`web_fetch`、`web_search`。
+   - 对 `pwsh` 与 `bash` 采用「DSH 原生描述 + Claude Code 补充说明」追加合并，完整保留 Windows 沙箱（`ConstrainedLanguage`、`only core types`、`stdio: 'pipe'` `EPERM`）与 `sandbox_permissions` 提权规范。
+   - 保留 `glob` 与 `grep` 的原生工具定义对象，使 `dsh-tool-fs-search` 的超限溢出写盘（spill file）机制继续正常工作；同时保留 `apply_patch`、`read_image`、`jobs`、`schedule`、`goal`、`workflow` 等 DSH 独有能力。
 3. **Plan Mode 规划增强（`cordis.patch.yml`）**
    - 将 `plan-mode` 的引导模板对齐 Claude Code 的计划结构（`Context` → 单一推荐方案 → 关键文件 → 复用工具 → `Verification` 验证闭环）。
 4. **9 段式上下文压缩（`compaction.js` + `cordis.patch.yml`）**
-   - 在隔离的 `compaction` 分组内继承 `BasicCompactionEngine`，保留 DSH 压缩阈值与检查点锁，将压缩指令替换为 Claude Code 9 段式结构化摘要，并自动剥离 `<analysis>...</analysis>` 过程草稿。
+   - 在隔离的 `compaction` 分组内继承 `BasicCompactionEngine`，保留 DSH 压缩阈值与检查点锁，将压缩指令替换为 Claude Code 9 段式结构化摘要，自动剥离 `<analysis>...</analysis>` 过程草稿，并在无法加载基类时输出告警并安全降级。
 
 ---
 
@@ -77,7 +91,7 @@ dsh plugin --profile web add dsh-claude-preset
 ## English
 
 A **Claude Code agent preset plugin** for [DeepSeek Harness (DSH)](https://github.com/deepseek-ai/deepseek-harness).  
-It ports Claude Code's behavioral system prompt, 13 core tool descriptions, Plan Mode structure, and 9-section context compaction into DSH while keeping DSH's native sandbox policies, extended tools, and runtime context intact.
+It ports Claude Code's behavioral system prompt, 11 core tool descriptions (merging `pwsh`/`bash` additively onto DSH's native descriptions and keeping `glob`/`grep` native for spill-file support), Plan Mode structure, and 9-section context compaction into DSH while keeping DSH's native sandbox policies, extended tools, and runtime context intact.
 
 ### Benchmark (DeepSeek V4.1 1017)
 
@@ -120,21 +134,28 @@ dsh plugin --profile web add dsh-claude-preset
 1. Restart `dsh web` (or your DSH host) so both the host and browser client load the plugin.
 2. Start a new session and select **Claude Code** (`Claude Code 预设`) from the agent preset selector.
 3. The plugin is layered onto the target profile as a bundle without modifying your DSH installation directory.
+4. If you maintain local modifications and want to avoid automatic npm updates overwriting them, pin the version: `dsh plugin add dsh-claude-preset@1.0.2`.
+
+#### Disabling Compaction (e.g., with `billion-context`)
+
+If you use another context-management plugin such as `billion-context`, disable this preset's built-in compaction group to avoid double-compaction conflicts:
+
+- **Environment variable (recommended)**: set `DSH_CLAUDE_PRESET_DISABLE_COMPACTION=1` (or `DSH_CLAUDE_PRESET_COMPACTION=false`) before starting DSH.
+- **Plugin config**: set `enabled: false` on `compaction-basic` (disables registration completely) or `auto: false` (disables automatic compaction while keeping `/compact`).
 
 ### What It Changes
 
 1. **Behavioral system prompt (`index.js` + `prompt-text.js`)**:
    - Replaces `harness:identity` with empty text and injects the adapted Claude Code prompt into `deployment:persona-prefix`.
+   - Adds a `claude-code:search-guidance` system prompt section carrying Claude Code's `glob` / `grep` search discipline.
 2. **Scoped tool-description shadowing (`index.js` + `tool-descriptions.js`)**:
-   - Shadows descriptions on each `claude-code` agent's child scope (`agent.ctx.tools.register`) for 13 tools: `read`, `write`, `edit`, `glob`, `grep`, `bash`, `pwsh`, `todo_write`, `ask_user_question`, `subagent`, `subagent_fork`, `web_fetch`, `web_search`, while keeping DSH-only tools (`apply_patch`, `read_image`, `jobs`, `schedule`, `goal`, `workflow`, `office`, etc.) untouched.
+   - Shadows descriptions on each `claude-code` agent's child scope (`agent.ctx.tools.register`) for 11 tools: `read`, `write`, `edit`, `bash`, `pwsh`, `todo_write`, `ask_user_question`, `subagent`, `subagent_fork`, `web_fetch`, `web_search`.
+   - `pwsh` and `bash` append Claude Code's guidance onto DSH's native descriptions so Windows sandbox constraints (`ConstrainedLanguage`, `only core types`, `stdio: 'pipe'` `EPERM`) and `sandbox_permissions` escalation rules remain intact.
+   - `glob` and `grep` remain unshadowed so `dsh-tool-fs-search`'s overflow spill-file creation continues to work, while DSH-only tools (`apply_patch`, `read_image`, `jobs`, `schedule`, `goal`, `workflow`, etc.) stay untouched.
 3. **Plan mode (`cordis.patch.yml`)**:
    - Incorporates Claude Code's plan-writing structure (`Context`, single recommended approach, critical files, reused utilities, `Verification`) while preserving DSH's `exit_plan_mode` / `ask_user_question` / `todo_write` mechanics.
 4. **Context compaction (`compaction.js` + `cordis.patch.yml`)**:
-   - Subclasses `BasicCompactionEngine` inside the isolated `compaction` group (`isolate: { compaction: true, toolResultPruner: true }`) to swap in Claude Code's 9-section compaction prompt, stripping `<analysis>...</analysis>` and unwrapping `<summary>...</summary>`.
-
-### Known Caveat (`glob` / `grep` overflow spill files)
-
-`dsh-tool-fs-search`'s `tools/post-execute` hook saves over-cap results to a spill file only when `ctx.tools.get(exec.name, exec.agent) === tool` (exact object identity with the unshadowed `ToolDefinition`). Because `glob` and `grep` are shadowed with updated descriptions on `agent.ctx`, inline result caps remain enforced via `output.render`, while overflow spill-file creation is bypassed.
+   - Subclasses `BasicCompactionEngine` inside the isolated `compaction` group (`isolate: { compaction: true, toolResultPruner: true }`) to swap in Claude Code's 9-section compaction prompt, stripping `<analysis>...</analysis>` and unwrapping `<summary>...</summary>`, with warning + graceful fallback if `@deepseek-ai/dsh-compaction-basic` cannot be loaded.
 
 ### Prompt Provenance
 

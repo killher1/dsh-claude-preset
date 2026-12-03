@@ -4,7 +4,9 @@
 # The plugin list follows the shipped `standard` preset so tool execution,
 # sandboxing, delegation, and runtime context stay as they are, while adapting:
 # - `claude-code-prompt`: replaces `harness:identity` / `persona` and shadows
-#   13 core tool descriptions in each bound agent's child scope (`agent.ctx`)
+#   11 core tool descriptions in each bound agent's child scope (`agent.ctx`)
+#   (`glob`/`grep` remain native so overflow spill files work, and `pwsh`/`bash`
+#   append to DSH's native descriptions)
 # - `plan-mode`: uses Claude Code's structured planning guidance
 # - `compaction-claude-code`: uses Claude Code's 9-section compaction prompt
 - insert:
@@ -45,7 +47,7 @@
           - id: skill-filesystem
             name: '@deepseek-ai/dsh-skill-filesystem'
             config:
-              customSkillDirs: !!js "(() => { try { const path = process.getBuiltinModule('node:path'); const mod = process.getBuiltinModule('node:module'); return [path.join(path.dirname(mod.createRequire(baseUrl).resolve('@deepseek-ai/dsh-agent-preset/package.json')), 'skills')]; } catch { return []; } })()"
+              customSkillDirs: !!js "(() => { try { const path = process.getBuiltinModule('node:path'); const mod = process.getBuiltinModule('node:module'); return [path.join(path.dirname(mod.createRequire(baseUrl).resolve('@deepseek-ai/dsh-agent-preset/package.json')), 'skills')]; } catch (err) { console.warn('[dsh-claude-preset] skill-filesystem: failed to resolve @deepseek-ai/dsh-agent-preset/package.json:', err?.message ?? String(err)); return []; } })()"
           - id: tool-skill
             name: '@deepseek-ai/dsh-tool-skill'
           - id: command-goal
@@ -81,6 +83,7 @@
           - id: compaction
             name: cordis:group
             group: true
+            disabled: !!js "(() => { const d = (process.env.DSH_CLAUDE_PRESET_DISABLE_COMPACTION ?? '').trim().toLowerCase(); if (d && d !== '0' && d !== 'false' && d !== 'off') return true; const c = (process.env.DSH_CLAUDE_PRESET_COMPACTION ?? '').trim().toLowerCase(); return c === '0' || c === 'false' || c === 'off' || c === 'disabled'; })()"
             isolate:
               compaction: true
               toolResultPruner: true
@@ -136,8 +139,6 @@
               searchTimeoutMs: 60000
           - id: present
             name: '@deepseek-ai/dsh-tool-present'
-          - id: tool-office
-            name: '@deepseek-ai/dsh-tool-office'
           - id: tool-plugin-manager
             name: '@deepseek-ai/dsh-plugin-manager/tools'
             disabled: !!js "!ctx.get('profileContext')"

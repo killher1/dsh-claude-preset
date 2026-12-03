@@ -208,38 +208,111 @@ export function createClaudeCodeCompactionEngineClass(BasicCompactionEngine) {
   };
 }
 
-/** Resolve `BasicCompactionEngine` using the host's loader or baseUrl resolver. */
+/**
+ * Determine whether Claude Code compaction should be disabled via plugin config
+ * or environment variables (e.g., when using `billion-context`).
+ */
+export function isCompactionDisabled(config = {}, env = process.env) {
+  if (config?.enabled === false) return true;
+  const disableFlag = String(env?.DSH_CLAUDE_PRESET_DISABLE_COMPACTION ?? '').trim().toLowerCase();
+  if (disableFlag && disableFlag !== '0' && disableFlag !== 'false' && disableFlag !== 'off') {
+    return true;
+  }
+  const compactionMode = String(env?.DSH_CLAUDE_PRESET_COMPACTION ?? '').trim().toLowerCase();
+  return compactionMode === '0'
+    || compactionMode === 'false'
+    || compactionMode === 'off'
+    || compactionMode === 'disabled';
+}
+
+/** Resolve `BasicCompactionEngine` across loader, baseUrl, and bare ESM import with fallthrough. */
 async function loadBasicCompactionEngine(ctx) {
-  let mod;
+  const attempts = [];
   const loader = ctx.loader ?? ctx.root?.loader;
   if (typeof loader?.import === 'function') {
-    mod = await loader.import(COMPACTION_BASIC_SPECIFIER);
-  } else if (ctx.baseUrl) {
-    const resolveFrom = createRequire(ctx.baseUrl);
-    const resolved = resolveFrom.resolve(COMPACTION_BASIC_SPECIFIER);
-    mod = await import(pathToFileURL(resolved).href);
-  } else {
-    mod = await import(COMPACTION_BASIC_SPECIFIER);
+    attempts.push(() => loader.import(COMPACTION_BASIC_SPECIFIER));
   }
-  const Base = mod?.BasicCompactionEngine ?? mod?.default;
-  if (typeof Base !== 'function') {
-    throw new Error(`compaction-claude-code: failed to load BasicCompactionEngine from ${COMPACTION_BASIC_SPECIFIER}`);
+  if (ctx.baseUrl) {
+    attempts.push(async () => {
+      const resolveFrom = createRequire(ctx.baseUrl);
+      const resolved = resolveFrom.resolve(COMPACTION_BASIC_SPECIFIER);
+      return import(pathToFileURL(resolved).href);
+    });
   }
-  return Base;
+  attempts.push(() => import(COMPACTION_BASIC_SPECIFIER));
+
+  let lastError;
+  for (const attempt of attempts) {
+    try {
+      const mod = await attempt();
+      const Base = mod?.BasicCompactionEngine ?? mod?.default;
+      if (typeof Base === 'function') {
+        return { Base, error: undefined };
+      }
+      lastError = new Error(
+        `compaction-claude-code: ${COMPACTION_BASIC_SPECIFIER} did not export BasicCompactionEngine`,
+      );
+    } catch (error) {
+      lastError = error;
+    }
+  }
+  return { Base: undefined, error: lastError };
+}
+
+/** Mount a compaction engine plugin and await Cordis readiness if supported. */
+async function mountCompactionPlugin(ctx, PluginClass, basicConfig) {
+  const child = ctx.plugin(PluginClass, basicConfig);
+  if (typeof child?.await === 'function') {
+    await child.await();
+  } else if (typeof child?.then === 'function') {
+    await child;
+  }
 }
 
 /**
  * Mount the Claude Code compaction service inside the calling isolated compaction group.
  * @param ctx - Cordis context inside the isolated `compaction` group.
- * @param config - `BasicCompactionConfig` passed through from preset/profile config.
+ * @param config - `BasicCompactionConfig` passed through from preset/profile config, plus optional `enabled`.
  */
 export async function apply(ctx, config = {}) {
-  const BasicCompactionEngine = await loadBasicCompactionEngine(ctx);
-  const ClaudeCodeCompactionEngine = createClaudeCodeCompactionEngineClass(BasicCompactionEngine);
-  const child = ctx.plugin(ClaudeCodeCompactionEngine, config);
-  if (typeof child?.await === 'function') {
-    await child.await();
-  } else if (typeof child?.then === 'function') {
-    await child;
+  const logInfo = (...args) => (typeof ctx.logger?.info === 'function' ? ctx.logger.info(...args) : console.info(...args));
+  const logWarn = (...args) => (typeof ctx.logger?.warn === 'function' ? ctx.logger.warn(...args) : console.warn(...args));
+
+  if (isCompactionDisabled(config)) {
+    logInfo('compaction-claude-code: disabled by config or environment; skipping compaction registration');
+    return;
+  }
+
+  // Strip plugin-only `enabled` so BasicCompactionEngine's strict config key check does not reject it.
+  const { enabled: _enabled, ...basicConfig } = config ?? {};
+
+  try {
+    const { Base, error } = await loadBasicCompactionEngine(ctx);
+    if (typeof Base !== 'function') {
+      const detail = error instanceof Error ? error.message : String(error ?? 'unknown error');
+      logWarn(
+        `compaction-claude-code: unable to load ${COMPACTION_BASIC_SPECIFIER} (${detail}); ` +
+        'Claude Code 9-section compaction is disabled and the preset will continue without it.',
+      );
+      return;
+    }
+
+    if (typeof Base.prototype?.summarize !== 'function') {
+      logWarn(
+        `compaction-claude-code: ${COMPACTION_BASIC_SPECIFIER}'s BasicCompactionEngine.prototype.summarize is missing; ` +
+        'falling back to default DSH compaction.',
+      );
+      await mountCompactionPlugin(ctx, Base, basicConfig);
+      return;
+    }
+
+    const ClaudeCodeCompactionEngine = createClaudeCodeCompactionEngineClass(Base);
+    await mountCompactionPlugin(ctx, ClaudeCodeCompactionEngine, basicConfig);
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    logWarn(
+      `compaction-claude-code: failed to initialize Claude Code compaction (${detail}); ` +
+      'continuing without Claude Code compaction.',
+    );
   }
 }

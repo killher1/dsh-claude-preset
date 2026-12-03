@@ -49,22 +49,18 @@ Usage:
 - ALWAYS prefer editing existing files in the codebase. NEVER write new files unless explicitly required.
 - Only use emojis if the user explicitly requests it. Avoid adding emojis to files unless asked.`;
 
-const GLOB_DESCRIPTION = `- Fast file pattern matching tool that works with any codebase size
-- Supports glob patterns like "**/*.js" or "src/**/*.ts" (a pattern with no "/" matches the basename at any depth; include a separator to anchor depth)
-- Searches hidden and ignored files as well, and accepts an optional \`path\` directory (defaults to the session workspace)
-- Returns matching file paths sorted by modification time (large results are bounded and report where the complete list was saved when available)
-- Use this tool when you need to find files by name patterns`;
+const SEARCH_TOOLS_GUIDANCE = `# File Discovery & Search (\`glob\` and \`grep\`)
 
-const GREP_DESCRIPTION = `A powerful content search tool built on ripgrep.
-
-Usage:
-- ALWAYS use ` + '`grep`' + ` for search tasks. NEVER invoke ` + '`grep`' + ` or ` + '`rg`' + ` as a shell command. The ` + '`grep`' + ` tool is optimized for permissions, output limits, and workspace path resolution.
-- ` + '`pattern`' + ` supports full ripgrep regular expression syntax (e.g., "log.*Error", "function\\s+\\w+").
-- Literal braces in ripgrep regex syntax need escaping (use ` + '`interface\\{\\}`' + ` to find ` + '`interface{}`' + ` in Go code).
-- Use ` + '`path`' + ` to narrow the file or directory searched (defaults to the session workspace).
-- Use ` + '`include`' + ` with a single glob filter for which files to search (e.g., "*.ts", "*.{js,jsx}"). Negation patterns are not supported.
-- Returns matching lines with line numbers grouped by file (large results are bounded and report where the complete match list was saved when available).
-- Use ` + '`subagent`' + ` (or ` + '`subagent_fork`' + `) for open-ended searches requiring multiple rounds.`;
+- ALWAYS use \`glob\` for finding files by name patterns (NOT \`find\`, \`ls\`, or \`Get-ChildItem -Recurse\`):
+  - Supports glob patterns like \`**/*.js\` or \`src/**/*.ts\` (a pattern with no \`/\` matches the basename at any depth; include a separator to anchor depth).
+  - Searches hidden and ignored files as well, and accepts an optional \`path\` directory (defaults to the session workspace).
+  - Returns matching file paths sorted by modification time.
+- ALWAYS use \`grep\` for content search tasks (NOT \`grep\`, \`rg\`, or \`Select-String\` as a shell command). The \`grep\` tool is optimized for permissions, output limits, and workspace path resolution:
+  - \`pattern\` supports full ripgrep regular expression syntax (e.g., \`"log.*Error"\`, \`"function\\s+\\w+"\`).
+  - Literal braces in ripgrep regex syntax need escaping (use \`interface\\{\\}\` to find \`interface{}\` in Go code).
+  - Use \`path\` to narrow the file or directory searched (defaults to the session workspace).
+  - Use \`include\` with a single glob filter for which files to search (e.g., \`"*.ts"\`, \`"*.{js,jsx}"\`). Negation patterns are not supported.
+- Use \`subagent\` (or \`subagent_fork\`) for open-ended searches requiring multiple rounds.`;
 
 const GIT_COMMIT_AND_PR_GUIDANCE = `# Committing changes with git
 
@@ -102,36 +98,37 @@ Use the \`gh\` CLI via the shell tool for ALL GitHub-related tasks including wor
 2. Keep the PR title short (under 70 characters) and put details in the body (\`## Summary\` and \`## Test plan\`).
 3. Create a new branch / push with \`-u\` if needed, create the PR using \`gh pr create\` with a HEREDOC body, do NOT use \`todo_write\` or \`subagent\`, and return the PR URL when done.`;
 
-const BASH_DESCRIPTION = `Executes a given bash command (\`bash -c\`) and returns its stdout/stderr.
+const BASH_FALLBACK_INTRO = `Executes a given bash command (\`bash -c\`) and returns its stdout/stderr. Each call runs in a fresh shell; pass \`workdir\` instead of using \`cd\` to change directories. Check the \`[exit code: N]\` marker on every result and investigate failures before moving on. Long output is truncated to its tail and saved to a file when available.`;
 
-Each call runs in a fresh shell; pass \`workdir\` instead of using \`cd\` to change directories. Check the \`[exit code: N]\` marker on every result and investigate failures before moving on. Long output is truncated to its tail and saved to a file when available. Provide \`description\` before \`command\` in the arguments.
+const BASH_CLAUDE_GUIDANCE = `Usage & tool-preference notes:
+- Provide \`description\` before \`command\` in the arguments.
+- IMPORTANT: Avoid using this tool to run file-reading, searching, or editing commands (\`find\`, \`grep\`, \`cat\`, \`head\`, \`tail\`, \`sed\`, \`awk\`, \`echo >\`), unless explicitly instructed or after you have verified that a dedicated tool cannot accomplish your task. Instead, use the appropriate dedicated tool:
+  - File search: Use \`glob\` (NOT \`find\` or \`ls\`)
+  - Content search: Use \`grep\` (NOT \`grep\` or \`rg\`)
+  - Read files: Use \`read\` (NOT \`cat\`/\`head\`/\`tail\`)
+  - Edit files: Use \`edit\` (NOT \`sed\`/\`awk\`)
+  - Write files: Use \`write\` (NOT \`echo >\`/\`cat <<EOF\`)
+  - Communication: Output text directly (NOT \`echo\`/\`printf\`)
 
-IMPORTANT: Avoid using this tool to run file-reading, searching, or editing commands (\`find\`, \`grep\`, \`cat\`, \`head\`, \`tail\`, \`sed\`, \`awk\`, \`echo >\`), unless explicitly instructed or after you have verified that a dedicated tool cannot accomplish your task. Instead, use the appropriate dedicated tool:
-- File search: Use \`glob\` (NOT \`find\` or \`ls\`)
-- Content search: Use \`grep\` (NOT \`grep\` or \`rg\`)
-- Read files: Use \`read\` (NOT \`cat\`/\`head\`/\`tail\`)
-- Edit files: Use \`edit\` (NOT \`sed\`/\`awk\`)
-- Write files: Use \`write\` (NOT \`echo >\`/\`cat <<EOF\`)
-- Communication: Output text directly (NOT \`echo\`/\`printf\`)
-
-Command & sandbox rules:
+Command & safety rules:
 - Always quote file paths that contain spaces with double quotes (e.g., \`"path with spaces/file.txt"\`).
 - Try to maintain your working directory via \`workdir\` or absolute paths instead of \`cd\`. Never prepend \`cd <current-directory>\` to a \`git\` command.
 - Before any delete or move, verify that the resolved absolute target path is the intended one; guard shell variables in such paths with \`\${VAR:?}\` so an unset variable never expands to an empty string.
-- Commands may run under a file sandbox; a blocked file operation is reported as \`[sandbox: file access denied under <mode> mode]\` — treat it as a policy denial and do not retry another way.
 - Sleep guidance: Do not sleep between commands that can run immediately. If waiting on a background job started with \`run_in_background: true\`, end your turn and wait for the completion notification rather than polling. If you must sleep, keep it short; prefer check commands (e.g., \`gh run view\`) over sleeping first.
 
 ` + GIT_COMMIT_AND_PR_GUIDANCE;
 
-const PWSH_DESCRIPTION = `Executes a given PowerShell command (\`pwsh -Command\`) and returns its stdout/stderr. Each call runs in a fresh pwsh process; pass \`workdir\` instead of using \`cd\` or \`Set-Location\`. Paths use native Windows form (\`C:\\...\`); read environment variables with \`$env:NAME\`. Provide \`description\` before \`command\` in the arguments.
+const PWSH_FALLBACK_INTRO = `Executes a given PowerShell command (\`pwsh -Command\`) and returns its stdout/stderr. Each call runs in a fresh pwsh process; pass \`workdir\` instead of using \`cd\` or \`Set-Location\`. Paths use native Windows form (\`C:\\...\`); read environment variables with \`$env:NAME\`.`;
 
-IMPORTANT: This tool is for terminal operations via PowerShell: git, npm, docker, and PS cmdlets. DO NOT use it for file operations (reading, writing, editing, searching, finding files) unless explicitly instructed — use the specialized tools instead:
-- File search: Use \`glob\` (NOT \`Get-ChildItem -Recurse\`)
-- Content search: Use \`grep\` (NOT \`Select-String\`)
-- Read files: Use \`read\` (NOT \`Get-Content\`)
-- Edit files: Use \`edit\`
-- Write files: Use \`write\` (NOT \`Set-Content\`/\`Out-File\`)
-- Communication: Output text directly (NOT \`Write-Output\`/\`Write-Host\`)
+const PWSH_CLAUDE_GUIDANCE = `Usage & tool-preference notes:
+- Provide \`description\` before \`command\` in the arguments.
+- IMPORTANT: This tool is for terminal operations via PowerShell: git, npm, docker, and PS cmdlets. DO NOT use it for file operations (reading, writing, editing, searching, finding files) unless explicitly instructed — use the specialized tools instead:
+  - File search: Use \`glob\` (NOT \`Get-ChildItem -Recurse\`)
+  - Content search: Use \`grep\` (NOT \`Select-String\`)
+  - Read files: Use \`read\` (NOT \`Get-Content\`)
+  - Edit files: Use \`edit\`
+  - Write files: Use \`write\` (NOT \`Set-Content\`/\`Out-File\`)
+  - Communication: Output text directly (NOT \`Write-Output\`/\`Write-Host\`)
 
 Before executing a command:
 1. Directory Verification: If the command will create new directories or files, verify the parent directory exists first. Before any delete or move, verify the resolved absolute target path is the intended one.
@@ -143,16 +140,31 @@ PowerShell Syntax & Safety Notes:
 - Use Verb-Noun cmdlet naming (\`Get-ChildItem\`, \`Set-Location\`, \`New-Item\`, \`Remove-Item\`). Pipe \`|\` passes objects; use \`Select-Object\`, \`Where-Object\`, \`ForEach-Object\`.
 - String interpolation: \`"Hello $name"\` or \`"Hello $($obj.Property)"\`.
 - Registry access uses PSDrive prefixes (\`HKLM:\\SOFTWARE\\...\`, \`HKCU:\\...\`).
-- Environment variables: read with \`$env:NAME\`, set with \`$env:NAME = "value"\` (NOT \`export\`). Managed \`$env:DSH_*\` variables expose harness environment facts.
 - Call native executables with spaces in the path via \`&\`: \`& "C:\\Program Files\\App\\app.exe" arg1 arg2\`.
 - Unix equivalents in PowerShell: \`head\`/\`tail\` -> \`Get-Content file -TotalCount N\` / \`-Tail N\`; \`which\` -> \`(Get-Command name).Source\`; \`touch\` -> \`if (-not (Test-Path path)) { New-Item -ItemType File path }\` (NEVER \`New-Item -Force\` on an existing file); \`wc -l\` -> \`(Get-Content file | Measure-Object -Line).Lines\`; \`mkdir -p\` -> \`New-Item -ItemType Directory -Force path\`; \`rm -rf\` -> \`Remove-Item -Recurse -Force path\`; \`VAR=x cmd\` -> \`$env:VAR = 'x'; cmd\`; control flow -> \`if (Test-Path x)\`, \`foreach ($x in ...)\`, \`$(cmd)\`.
-- Exit-code note: Non-zero exits appear as \`[exit code: N]\`; investigate failures before moving on. On Windows, a force-killed command settles as \`[exit code: 1]\` without a signal marker (treat as interruption). \`-ErrorAction SilentlyContinue\` hides output but still exits 1; to swallow a non-terminating cmdlet error, use \`try { Cmdlet ... -ErrorAction Stop } catch {}\`.
-- Sandbox note: Commands may run under a file sandbox; \`[sandbox: file access denied under <mode> mode]\` is a policy denial — do not retry another way.
+- Exit-code & error handling: \`-ErrorAction SilentlyContinue\` hides output but still exits 1; to swallow a non-terminating cmdlet error, use \`try { Cmdlet ... -ErrorAction Stop } catch {}\`.
 - Interactive commands: Tool runs non-interactively with null stdin — NEVER use \`Read-Host\`, \`Get-Credential\`, \`Out-GridView\`, \`$Host.UI.PromptForChoice\`, \`pause\`, \`git rebase -i\`, or \`git add -i\`. Add \`-Confirm:$false\` to destructive cmdlets when intended.
 - Multiline strings to native executables: use single-quoted here-strings \`@' ... '@\` with closing \`'@\` at column 0; use \`--%\` (stop-parsing token) for arguments containing \`-\` or \`@\`.
 - Chaining & background work: Parallelize independent calls as multiple \`pwsh\` tool calls. Chain dependent commands with \`&&\` or \`;\` (do not separate commands with bare newlines). Do not sleep between commands or poll \`run_in_background\` jobs — wait for completion notifications.
 
 ` + GIT_COMMIT_AND_PR_GUIDANCE;
+
+/**
+ * Append Claude Code guidance after DSH's native tool description so runtime
+ * sandbox, escalation, and spill-file contracts stay intact across DSH updates.
+ */
+function appendDescription(baseDef, fallbackIntro, guidance) {
+  const base = typeof baseDef?.description === 'string' ? baseDef.description.trim() : '';
+  return `${base.length > 0 ? base : fallbackIntro}\n\n${guidance}`;
+}
+
+function buildBashDescription(baseDef) {
+  return appendDescription(baseDef, BASH_FALLBACK_INTRO, BASH_CLAUDE_GUIDANCE);
+}
+
+function buildPwshDescription(baseDef) {
+  return appendDescription(baseDef, PWSH_FALLBACK_INTRO, PWSH_CLAUDE_GUIDANCE);
+}
 
 const TODO_WRITE_DESCRIPTION = `Use this tool to create and manage a structured task list for your current session. The list is rendered to the user as your working plan.
 
@@ -225,18 +237,22 @@ IMPORTANT — Use the correct year in search queries:
 - The current year is ${currentYear}. Use ${currentYear} when searching for recent information, documentation, or current events (for example, search for "React documentation ${currentYear}" instead of an outdated year).`;
 }
 
+export { SEARCH_TOOLS_GUIDANCE };
+
 /**
  * Map of DeepSeek Harness tool name -> description builder returning the
  * adapted Claude Code tool description string.
+ *
+ * `glob` and `grep` are intentionally omitted so `dsh-tool-fs-search` retains
+ * exact `ToolDefinition` object identity for overflow spill-file creation;
+ * their Claude Code usage discipline lives in `SEARCH_TOOLS_GUIDANCE`.
  */
 export const TOOL_DESCRIPTION_BUILDERS = Object.freeze({
   read: () => READ_DESCRIPTION,
   write: () => WRITE_DESCRIPTION,
   edit: () => EDIT_DESCRIPTION,
-  glob: () => GLOB_DESCRIPTION,
-  grep: () => GREP_DESCRIPTION,
-  bash: () => BASH_DESCRIPTION,
-  pwsh: () => PWSH_DESCRIPTION,
+  bash: buildBashDescription,
+  pwsh: buildPwshDescription,
   todo_write: () => TODO_WRITE_DESCRIPTION,
   ask_user_question: () => ASK_USER_QUESTION_DESCRIPTION,
   subagent: buildSubagentDescription,
@@ -248,15 +264,12 @@ export const TOOL_DESCRIPTION_BUILDERS = Object.freeze({
 /**
  * Preset-level `tool:*` prompt sections whose guidance is superseded by the
  * shadowed tool descriptions above. Shadowed to empty text in `agent.ctx`
- * while keeping DSH-only sections (such as `tool:apply_patch`, `tool:goal`,
- * `tool:schedule`, `tool:subagent`, `tool:office`, etc.) intact.
+ * while keeping DSH-only sections and `tool:glob` / `tool:grep` intact.
  */
 export const SHADOWED_PROMPT_SECTIONS = Object.freeze([
   { name: 'tool:read', orderKey: 'TOOL_READ' },
   { name: 'tool:write', orderKey: 'TOOL_WRITE' },
   { name: 'tool:edit', orderKey: 'TOOL_EDIT' },
-  { name: 'tool:glob', orderKey: 'TOOL_GLOB' },
-  { name: 'tool:grep', orderKey: 'TOOL_GREP' },
   { name: 'tool:bash', orderKey: 'TOOL_BASH' },
   { name: 'tool:pwsh', orderKey: 'TOOL_PWSH' },
   { name: 'tool:web_fetch', orderKey: 'TOOL_WEB_FETCH' },
