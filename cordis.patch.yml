@@ -83,7 +83,67 @@
           - id: compaction
             name: cordis:group
             group: true
-            disabled: !!js "(() => { const d = (process.env.DSH_CLAUDE_PRESET_DISABLE_COMPACTION ?? '').trim().toLowerCase(); if (d && d !== '0' && d !== 'false' && d !== 'off') return true; const c = (process.env.DSH_CLAUDE_PRESET_COMPACTION ?? '').trim().toLowerCase(); return c === '0' || c === 'false' || c === 'off' || c === 'disabled'; })()"
+            disabled: !!js |-
+              (() => {
+                try {
+                  const fs = process.getBuiltinModule('node:fs');
+                  const os = process.getBuiltinModule('node:os');
+                  const path = process.getBuiltinModule('node:path');
+                  const norm = (v) => {
+                    if (v === false) return 'off';
+                    if (v === true) return 'claude';
+                    if (typeof v !== 'string') return '';
+                    const s = v.trim().toLowerCase();
+                    if (['0', 'false', 'off', 'disabled', 'disable', 'none'].includes(s)) return 'off';
+                    if (['weave', 'dsh-compaction-weave', 'external'].includes(s)) return 'weave';
+                    if (['basic', 'dsh', 'default', 'native'].includes(s)) return 'basic';
+                    if (['claude', 'claude-code', 'true', '1', 'on', 'enabled', 'enable'].includes(s)) return 'claude';
+                    return '';
+                  };
+                  const d = String(process.env.DSH_CLAUDE_PRESET_DISABLE_COMPACTION ?? '').trim().toLowerCase();
+                  if (d && d !== '0' && d !== 'false' && d !== 'off') return true;
+                  const e = norm(process.env.DSH_CLAUDE_PRESET_COMPACTION);
+                  if (e) return e === 'off';
+                  const home = (process.env.DSH_HOME ?? '').trim() || path.join(os.homedir(), '.dsh');
+                  let raw = '';
+                  try { raw = fs.readFileSync(path.join(home, 'settings.yaml'), 'utf8'); } catch { return false; }
+                  const lines = raw.split(/\r?\n/);
+                  let inBlk = false;
+                  let ind = -1;
+                  let mode = '';
+                  let dis = '';
+                  for (const line of lines) {
+                    const t = line.trim();
+                    if (!t || t.startsWith('#')) continue;
+                    if (!inBlk) {
+                      if (/^claude-code-preset\s*:\s*(?:#.*)?$/.test(line)) inBlk = true;
+                      continue;
+                    }
+                    const m = /^(\s+)/.exec(line);
+                    if (!m) break;
+                    const cur = m[1].length;
+                    if (ind < 0) ind = cur;
+                    if (cur < ind) break;
+                    if (cur > ind) continue;
+                    const kv = /^\s*([A-Za-z0-9_-]+)\s*:\s*(.*)$/.exec(line);
+                    if (!kv) continue;
+                    let val = kv[2].trim();
+                    if ((val.startsWith('"') && val.includes('"', 1)) || (val.startsWith("'") && val.includes("'", 1))) {
+                      const q = val[0];
+                      val = val.slice(1, val.indexOf(q, 1));
+                    } else {
+                      const ci = val.search(/\s+#/);
+                      if (ci >= 0) val = val.slice(0, ci).trim();
+                    }
+                    if (kv[1] === 'compaction') mode = val;
+                    if (kv[1] === 'disableCompaction' || kv[1] === 'disable_compaction') dis = val;
+                  }
+                  if (['true', '1', 'yes', 'on'].includes(String(dis).trim().toLowerCase())) return true;
+                  return norm(mode) === 'off';
+                } catch {
+                  return false;
+                }
+              })()
             isolate:
               compaction: true
               toolResultPruner: true
@@ -92,6 +152,152 @@
                 name: 'dsh-claude-preset/compaction'
               - id: command-compact
                 name: '@deepseek-ai/dsh-command-compact'
+                disabled: !!js |-
+                  (() => {
+                    try {
+                      const fs = process.getBuiltinModule('node:fs');
+                      const os = process.getBuiltinModule('node:os');
+                      const path = process.getBuiltinModule('node:path');
+                      const mod = process.getBuiltinModule('node:module');
+                      const norm = (v) => {
+                        if (v === false) return 'off';
+                        if (v === true) return 'claude';
+                        if (typeof v !== 'string') return '';
+                        const s = v.trim().toLowerCase();
+                        if (['0', 'false', 'off', 'disabled', 'disable', 'none'].includes(s)) return 'off';
+                        if (['weave', 'dsh-compaction-weave', 'external'].includes(s)) return 'weave';
+                        if (['basic', 'dsh', 'default', 'native'].includes(s)) return 'basic';
+                        if (['claude', 'claude-code', 'true', '1', 'on', 'enabled', 'enable'].includes(s)) return 'claude';
+                        return '';
+                      };
+                      const resolveMode = () => {
+                        const d = String(process.env.DSH_CLAUDE_PRESET_DISABLE_COMPACTION ?? '').trim().toLowerCase();
+                        if (d && d !== '0' && d !== 'false' && d !== 'off') return 'off';
+                        const e = norm(process.env.DSH_CLAUDE_PRESET_COMPACTION);
+                        if (e) return e;
+                        const home = (process.env.DSH_HOME ?? '').trim() || path.join(os.homedir(), '.dsh');
+                        let raw = '';
+                        try { raw = fs.readFileSync(path.join(home, 'settings.yaml'), 'utf8'); } catch { return 'claude'; }
+                        const lines = raw.split(/\r?\n/);
+                        let inBlk = false;
+                        let ind = -1;
+                        let mode = '';
+                        let dis = '';
+                        for (const line of lines) {
+                          const t = line.trim();
+                          if (!t || t.startsWith('#')) continue;
+                          if (!inBlk) {
+                            if (/^claude-code-preset\s*:\s*(?:#.*)?$/.test(line)) inBlk = true;
+                            continue;
+                          }
+                          const m = /^(\s+)/.exec(line);
+                          if (!m) break;
+                          const cur = m[1].length;
+                          if (ind < 0) ind = cur;
+                          if (cur < ind) break;
+                          if (cur > ind) continue;
+                          const kv = /^\s*([A-Za-z0-9_-]+)\s*:\s*(.*)$/.exec(line);
+                          if (!kv) continue;
+                          let val = kv[2].trim();
+                          if ((val.startsWith('"') && val.includes('"', 1)) || (val.startsWith("'") && val.includes("'", 1))) {
+                            const q = val[0];
+                            val = val.slice(1, val.indexOf(q, 1));
+                          } else {
+                            const ci = val.search(/\s+#/);
+                            if (ci >= 0) val = val.slice(0, ci).trim();
+                          }
+                          if (kv[1] === 'compaction') mode = val;
+                          if (kv[1] === 'disableCompaction' || kv[1] === 'disable_compaction') dis = val;
+                        }
+                        if (['true', '1', 'yes', 'on'].includes(String(dis).trim().toLowerCase())) return 'off';
+                        return norm(mode) || 'claude';
+                      };
+                      if (resolveMode() !== 'weave') return false;
+                      for (const b of [typeof baseUrl === 'string' ? baseUrl : '', ctx?.baseUrl, ctx?.root?.baseUrl].filter(Boolean)) {
+                        try {
+                          mod.createRequire(b).resolve('dsh-compaction-weave/command-compact');
+                          return true;
+                        } catch {}
+                      }
+                      return false;
+                    } catch {
+                      return false;
+                    }
+                  })()
+              - id: command-compact-weave
+                name: 'dsh-compaction-weave/command-compact'
+                disabled: !!js |-
+                  (() => {
+                    try {
+                      const fs = process.getBuiltinModule('node:fs');
+                      const os = process.getBuiltinModule('node:os');
+                      const path = process.getBuiltinModule('node:path');
+                      const mod = process.getBuiltinModule('node:module');
+                      const norm = (v) => {
+                        if (v === false) return 'off';
+                        if (v === true) return 'claude';
+                        if (typeof v !== 'string') return '';
+                        const s = v.trim().toLowerCase();
+                        if (['0', 'false', 'off', 'disabled', 'disable', 'none'].includes(s)) return 'off';
+                        if (['weave', 'dsh-compaction-weave', 'external'].includes(s)) return 'weave';
+                        if (['basic', 'dsh', 'default', 'native'].includes(s)) return 'basic';
+                        if (['claude', 'claude-code', 'true', '1', 'on', 'enabled', 'enable'].includes(s)) return 'claude';
+                        return '';
+                      };
+                      const resolveMode = () => {
+                        const d = String(process.env.DSH_CLAUDE_PRESET_DISABLE_COMPACTION ?? '').trim().toLowerCase();
+                        if (d && d !== '0' && d !== 'false' && d !== 'off') return 'off';
+                        const e = norm(process.env.DSH_CLAUDE_PRESET_COMPACTION);
+                        if (e) return e;
+                        const home = (process.env.DSH_HOME ?? '').trim() || path.join(os.homedir(), '.dsh');
+                        let raw = '';
+                        try { raw = fs.readFileSync(path.join(home, 'settings.yaml'), 'utf8'); } catch { return 'claude'; }
+                        const lines = raw.split(/\r?\n/);
+                        let inBlk = false;
+                        let ind = -1;
+                        let mode = '';
+                        let dis = '';
+                        for (const line of lines) {
+                          const t = line.trim();
+                          if (!t || t.startsWith('#')) continue;
+                          if (!inBlk) {
+                            if (/^claude-code-preset\s*:\s*(?:#.*)?$/.test(line)) inBlk = true;
+                            continue;
+                          }
+                          const m = /^(\s+)/.exec(line);
+                          if (!m) break;
+                          const cur = m[1].length;
+                          if (ind < 0) ind = cur;
+                          if (cur < ind) break;
+                          if (cur > ind) continue;
+                          const kv = /^\s*([A-Za-z0-9_-]+)\s*:\s*(.*)$/.exec(line);
+                          if (!kv) continue;
+                          let val = kv[2].trim();
+                          if ((val.startsWith('"') && val.includes('"', 1)) || (val.startsWith("'") && val.includes("'", 1))) {
+                            const q = val[0];
+                            val = val.slice(1, val.indexOf(q, 1));
+                          } else {
+                            const ci = val.search(/\s+#/);
+                            if (ci >= 0) val = val.slice(0, ci).trim();
+                          }
+                          if (kv[1] === 'compaction') mode = val;
+                          if (kv[1] === 'disableCompaction' || kv[1] === 'disable_compaction') dis = val;
+                        }
+                        if (['true', '1', 'yes', 'on'].includes(String(dis).trim().toLowerCase())) return 'off';
+                        return norm(mode) || 'claude';
+                      };
+                      if (resolveMode() !== 'weave') return true;
+                      for (const b of [typeof baseUrl === 'string' ? baseUrl : '', ctx?.baseUrl, ctx?.root?.baseUrl].filter(Boolean)) {
+                        try {
+                          mod.createRequire(b).resolve('dsh-compaction-weave/command-compact');
+                          return false;
+                        } catch {}
+                      }
+                      return true;
+                    } catch {
+                      return true;
+                    }
+                  })()
               - id: tool-result-pruner
                 name: '@deepseek-ai/dsh-compaction-tool-result-pruner'
                 config:
@@ -139,6 +345,12 @@
               searchTimeoutMs: 60000
           - id: present
             name: '@deepseek-ai/dsh-tool-present'
+          - id: tool-office
+            name: '@deepseek-ai/dsh-tool-office'
+            disabled: !!js "(() => { try { const mod = process.getBuiltinModule('node:module'); for (const b of [typeof baseUrl === 'string' ? baseUrl : '', ctx?.baseUrl, ctx?.root?.baseUrl].filter(Boolean)) { const r = mod.createRequire(b); try { r.resolve('@deepseek-ai/dsh-tool-office/package.json'); return false; } catch {} try { r.resolve('@deepseek-ai/dsh-tool-office'); return false; } catch {} } return true; } catch { return true; } })()"
+          - id: tool-document
+            name: '@deepseek-ai/dsh-tool-document'
+            disabled: !!js "(() => { try { const mod = process.getBuiltinModule('node:module'); for (const b of [typeof baseUrl === 'string' ? baseUrl : '', ctx?.baseUrl, ctx?.root?.baseUrl].filter(Boolean)) { const r = mod.createRequire(b); try { r.resolve('@deepseek-ai/dsh-tool-document/package.json'); return false; } catch {} try { r.resolve('@deepseek-ai/dsh-tool-document'); return false; } catch {} } return true; } catch { return true; } })()"
           - id: tool-plugin-manager
             name: '@deepseek-ai/dsh-plugin-manager/tools'
             disabled: !!js "!ctx.get('profileContext')"

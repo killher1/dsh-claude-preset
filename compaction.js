@@ -14,7 +14,10 @@
  * @module dsh-claude-preset/compaction
  */
 
+import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 /** Cordis plugin name. */
@@ -24,6 +27,7 @@ export const name = 'compaction-claude-code';
 export const inject = ['llm', 'tokenMeter', 'sessions'];
 
 const COMPACTION_BASIC_SPECIFIER = '@deepseek-ai/dsh-compaction-basic';
+const COMPACTION_WEAVE_ENGINE_SPECIFIER = 'dsh-compaction-weave/engine';
 
 /**
  * Compaction prompt ported from:
@@ -208,55 +212,173 @@ export function createClaudeCodeCompactionEngineClass(BasicCompactionEngine) {
   };
 }
 
-/**
- * Determine whether Claude Code compaction should be disabled via plugin config
- * or environment variables (e.g., when using `billion-context`).
- */
-export function isCompactionDisabled(config = {}, env = process.env) {
-  if (config?.enabled === false) return true;
-  const disableFlag = String(env?.DSH_CLAUDE_PRESET_DISABLE_COMPACTION ?? '').trim().toLowerCase();
-  if (disableFlag && disableFlag !== '0' && disableFlag !== 'false' && disableFlag !== 'off') {
-    return true;
+/** Strip inline YAML comments outside quotes and unwrap matching outer quotes. */
+function parseYamlScalar(raw) {
+  const s = raw.trim();
+  if (!s) return '';
+  if (s.startsWith('"') || s.startsWith("'")) {
+    const quote = s[0];
+    let out = '';
+    for (let i = 1; i < s.length; i += 1) {
+      if (quote === '"' && s[i] === '\\' && i + 1 < s.length) {
+        out += s[i + 1];
+        i += 1;
+        continue;
+      }
+      if (s[i] === quote) {
+        return out.trim();
+      }
+      out += s[i];
+    }
+    return out.trim();
   }
-  const compactionMode = String(env?.DSH_CLAUDE_PRESET_COMPACTION ?? '').trim().toLowerCase();
-  return compactionMode === '0'
-    || compactionMode === 'false'
-    || compactionMode === 'off'
-    || compactionMode === 'disabled';
+  const commentIdx = s.search(/\s+#/);
+  const unquoted = (commentIdx >= 0 ? s.slice(0, commentIdx) : s).trim();
+  const lower = unquoted.toLowerCase();
+  if (lower === 'true') return true;
+  if (lower === 'false') return false;
+  return unquoted;
 }
 
-/** Resolve `BasicCompactionEngine` across loader, baseUrl, and bare ESM import with fallthrough. */
-async function loadBasicCompactionEngine(ctx) {
+/**
+ * Read `claude-code-preset` compaction preferences from `$DSH_HOME/settings.yaml`
+ * (defaults to `~/.dsh/settings.yaml`) with zero external YAML parser dependencies.
+ */
+export function readSettingsCompactionConfig(dshHome = process.env.DSH_HOME) {
+  const homeDir = (typeof dshHome === 'string' && dshHome.trim()) ? dshHome.trim() : join(homedir(), '.dsh');
+  let raw;
+  try {
+    raw = readFileSync(join(homeDir, 'settings.yaml'), 'utf8');
+  } catch {
+    return {};
+  }
+
+  const lines = raw.split(/\r?\n/);
+  let inBlock = false;
+  let blockIndent = -1;
+  const result = {};
+
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('#')) continue;
+
+    if (!inBlock) {
+      if (/^claude-code-preset\s*:\s*(?:#.*)?$/.test(line)) {
+        inBlock = true;
+      }
+      continue;
+    }
+
+    const indentMatch = /^(\s+)/.exec(line);
+    if (!indentMatch) break;
+    const indent = indentMatch[1].length;
+    if (blockIndent < 0) blockIndent = indent;
+    if (indent < blockIndent) break;
+    if (indent > blockIndent) continue;
+
+    const kvMatch = /^\s*([A-Za-z0-9_-]+)\s*:\s*(.*)$/.exec(line);
+    if (!kvMatch) continue;
+    const [, key, rawVal] = kvMatch;
+    if (key === 'compaction') {
+      result.compaction = parseYamlScalar(rawVal);
+    } else if (key === 'disableCompaction' || key === 'disable_compaction') {
+      result.disableCompaction = parseYamlScalar(rawVal);
+    }
+  }
+  return result;
+}
+
+/** Normalize a boolean or string compaction mode into `'claude' | 'weave' | 'basic' | 'off'`. */
+export function normalizeCompactionMode(value) {
+  if (value === false) return 'off';
+  if (value === true) return 'claude';
+  if (typeof value !== 'string') return undefined;
+  const normalized = value.trim().toLowerCase();
+  if (!normalized) return undefined;
+  if (['claude', 'claude-code', 'true', '1', 'on', 'enabled', 'enable'].includes(normalized)) return 'claude';
+  if (['weave', 'dsh-compaction-weave', 'external'].includes(normalized)) return 'weave';
+  if (['basic', 'dsh', 'default', 'native'].includes(normalized)) return 'basic';
+  if (['off', 'false', '0', 'disabled', 'disable', 'none'].includes(normalized)) return 'off';
+  return undefined;
+}
+
+/**
+ * Resolve effective compaction mode with priority:
+ * `config` > `env` > `$DSH_HOME/settings.yaml` > `'claude'`.
+ */
+export function resolveCompactionMode(config = {}, env = process.env, settings) {
+  if (config?.enabled === false) return 'off';
+  const cfgMode = normalizeCompactionMode(config?.mode) ?? normalizeCompactionMode(config?.compaction);
+  if (cfgMode !== undefined) return cfgMode;
+
+  const disableFlag = String(env?.DSH_CLAUDE_PRESET_DISABLE_COMPACTION ?? '').trim().toLowerCase();
+  if (disableFlag && disableFlag !== '0' && disableFlag !== 'false' && disableFlag !== 'off') {
+    return 'off';
+  }
+  const envMode = normalizeCompactionMode(env?.DSH_CLAUDE_PRESET_COMPACTION);
+  if (envMode !== undefined) return envMode;
+
+  const resolvedSettings = settings === undefined ? readSettingsCompactionConfig(env?.DSH_HOME) : settings;
+  const dc = resolvedSettings?.disableCompaction;
+  if (dc === true || (typeof dc === 'string' && ['true', '1', 'yes', 'on'].includes(dc.trim().toLowerCase()))) {
+    return 'off';
+  }
+  const settingsMode = normalizeCompactionMode(resolvedSettings?.compaction);
+  if (settingsMode !== undefined) return settingsMode;
+
+  return 'claude';
+}
+
+/**
+ * Determine whether compaction should be disabled via plugin config,
+ * environment variables, or `$DSH_HOME/settings.yaml` (e.g., when using `billion-context`).
+ */
+export function isCompactionDisabled(config = {}, env = process.env, settings) {
+  return resolveCompactionMode(config, env, settings) === 'off';
+}
+
+/** Resolve an ESM module across loader, baseUrl, and bare ESM import with fallthrough. */
+async function loadModule(ctx, specifier) {
   const attempts = [];
   const loader = ctx.loader ?? ctx.root?.loader;
   if (typeof loader?.import === 'function') {
-    attempts.push(() => loader.import(COMPACTION_BASIC_SPECIFIER));
+    attempts.push(() => loader.import(specifier));
   }
-  if (ctx.baseUrl) {
+  for (const base of [ctx.baseUrl, ctx.root?.baseUrl].filter((v, i, a) => Boolean(v) && a.indexOf(v) === i)) {
     attempts.push(async () => {
-      const resolveFrom = createRequire(ctx.baseUrl);
-      const resolved = resolveFrom.resolve(COMPACTION_BASIC_SPECIFIER);
+      const resolveFrom = createRequire(base);
+      const resolved = resolveFrom.resolve(specifier);
       return import(pathToFileURL(resolved).href);
     });
   }
-  attempts.push(() => import(COMPACTION_BASIC_SPECIFIER));
+  attempts.push(() => import(specifier));
 
   let lastError;
   for (const attempt of attempts) {
     try {
       const mod = await attempt();
-      const Base = mod?.BasicCompactionEngine ?? mod?.default;
-      if (typeof Base === 'function') {
-        return { Base, error: undefined };
+      if (mod !== undefined && mod !== null) {
+        return { mod, error: undefined };
       }
-      lastError = new Error(
-        `compaction-claude-code: ${COMPACTION_BASIC_SPECIFIER} did not export BasicCompactionEngine`,
-      );
+      lastError = new Error(`compaction-claude-code: ${specifier} resolved to empty module`);
     } catch (error) {
       lastError = error;
     }
   }
-  return { Base: undefined, error: lastError };
+  return { mod: undefined, error: lastError };
+}
+
+/** Resolve `BasicCompactionEngine` across loader, baseUrl, and bare ESM import with fallthrough. */
+async function loadBasicCompactionEngine(ctx) {
+  const { mod, error } = await loadModule(ctx, COMPACTION_BASIC_SPECIFIER);
+  const Base = mod?.BasicCompactionEngine ?? mod?.default;
+  if (typeof Base === 'function') {
+    return { Base, error: undefined };
+  }
+  return {
+    Base: undefined,
+    error: error ?? new Error(`compaction-claude-code: ${COMPACTION_BASIC_SPECIFIER} did not export BasicCompactionEngine`),
+  };
 }
 
 /** Mount a compaction engine plugin and await Cordis readiness if supported. */
@@ -270,23 +392,50 @@ async function mountCompactionPlugin(ctx, PluginClass, basicConfig) {
 }
 
 /**
- * Mount the Claude Code compaction service inside the calling isolated compaction group.
+ * Mount the selected compaction service inside the calling isolated compaction group.
+ * Supports `claude` (default 9-section Claude Code compaction), `weave`
+ * (delegates to `dsh-compaction-weave/engine`), `basic` (DSH native compaction),
+ * and `off` (disabled for compatibility with plugins such as `billion-context`).
  * @param ctx - Cordis context inside the isolated `compaction` group.
- * @param config - `BasicCompactionConfig` passed through from preset/profile config, plus optional `enabled`.
+ * @param config - `BasicCompactionConfig` passed through from preset/profile config, plus optional `enabled` / `mode` / `compaction`.
  */
 export async function apply(ctx, config = {}) {
   const logInfo = (...args) => (typeof ctx.logger?.info === 'function' ? ctx.logger.info(...args) : console.info(...args));
   const logWarn = (...args) => (typeof ctx.logger?.warn === 'function' ? ctx.logger.warn(...args) : console.warn(...args));
 
-  if (isCompactionDisabled(config)) {
-    logInfo('compaction-claude-code: disabled by config or environment; skipping compaction registration');
+  const mode = resolveCompactionMode(config);
+  if (mode === 'off') {
+    logInfo('compaction-claude-code: compaction disabled (mode=off); skipping registration');
     return;
   }
 
-  // Strip plugin-only `enabled` so BasicCompactionEngine's strict config key check does not reject it.
-  const { enabled: _enabled, ...basicConfig } = config ?? {};
+  // Strip plugin-only keys so BasicCompactionEngine's strict config key check does not reject them.
+  const { enabled: _enabled, mode: _mode, compaction: _compaction, ...basicConfig } = config ?? {};
 
   try {
+    if (mode === 'weave') {
+      const { mod: weaveMod, error: weaveError } = await loadModule(ctx, COMPACTION_WEAVE_ENGINE_SPECIFIER);
+      const weavePlugin = weaveMod?.default ?? (typeof weaveMod?.apply === 'function' ? weaveMod : undefined);
+      if (weavePlugin !== undefined) {
+        logInfo(`compaction-claude-code: delegating compaction to ${COMPACTION_WEAVE_ENGINE_SPECIFIER} (mode=weave)`);
+        await mountCompactionPlugin(ctx, weavePlugin, basicConfig);
+        return;
+      }
+      const weaveDetail = weaveError instanceof Error ? weaveError.message : String(weaveError ?? 'not found');
+      logWarn(
+        `compaction-claude-code: mode=weave requested, but ${COMPACTION_WEAVE_ENGINE_SPECIFIER} could not be loaded (${weaveDetail}); ` +
+        'falling back to native DSH BasicCompactionEngine.',
+      );
+      const { Base: FallbackBase, error: fallbackError } = await loadBasicCompactionEngine(ctx);
+      if (typeof FallbackBase !== 'function') {
+        const detail = fallbackError instanceof Error ? fallbackError.message : String(fallbackError ?? 'unknown error');
+        logWarn(`compaction-claude-code: unable to load ${COMPACTION_BASIC_SPECIFIER} (${detail}); continuing without compaction.`);
+        return;
+      }
+      await mountCompactionPlugin(ctx, FallbackBase, basicConfig);
+      return;
+    }
+
     const { Base, error } = await loadBasicCompactionEngine(ctx);
     if (typeof Base !== 'function') {
       const detail = error instanceof Error ? error.message : String(error ?? 'unknown error');
@@ -295,6 +444,23 @@ export async function apply(ctx, config = {}) {
         'Claude Code 9-section compaction is disabled and the preset will continue without it.',
       );
       return;
+    }
+
+    if (mode === 'basic') {
+      logInfo('compaction-claude-code: using native DSH BasicCompactionEngine (mode=basic)');
+      await mountCompactionPlugin(ctx, Base, basicConfig);
+      return;
+    }
+
+    try {
+      if (typeof ctx.get === 'function' && ctx.get('compactionWeaveGate') !== undefined) {
+        logInfo(
+          'compaction-claude-code: detected dsh-compaction-weave; currently using Claude Code 9-section compaction. ' +
+          'Set "claude-code-preset: { compaction: weave }" (or "off") in ~/.dsh/settings.yaml to switch.',
+        );
+      }
+    } catch {
+      // Ignore if ctx.get throws in restricted scopes.
     }
 
     if (typeof Base.prototype?.summarize !== 'function') {
