@@ -340,11 +340,19 @@ export function isCompactionDisabled(config = {}, env = process.env, settings) {
 /** Resolve an ESM module across loader, baseUrl, and bare ESM import with fallthrough. */
 async function loadModule(ctx, specifier) {
   const attempts = [];
-  const loader = ctx.loader ?? ctx.root?.loader;
+  // `loader` and `root` are not in this plugin's `inject`. Cordis 4.x (DSH 0.3+)
+  // throws `cannot get property "<name>" without inject` on such a read, and
+  // `?.` does not help because the throw happens on the property access itself.
+  // `ctx.get()` resolves through the reflect store instead and returns
+  // `undefined` when the service is absent, which is all these optional
+  // fallbacks need.
+  const canResolve = typeof ctx.get === 'function';
+  const rootContext = canResolve ? ctx.get('root') : undefined;
+  const loader = (canResolve ? ctx.get('loader') : undefined) ?? rootContext?.loader;
   if (typeof loader?.import === 'function') {
     attempts.push(() => loader.import(specifier));
   }
-  for (const base of [ctx.baseUrl, ctx.root?.baseUrl].filter((v, i, a) => Boolean(v) && a.indexOf(v) === i)) {
+  for (const base of [ctx.baseUrl, rootContext?.baseUrl].filter((v, i, a) => Boolean(v) && a.indexOf(v) === i)) {
     attempts.push(async () => {
       const resolveFrom = createRequire(base);
       const resolved = resolveFrom.resolve(specifier);
