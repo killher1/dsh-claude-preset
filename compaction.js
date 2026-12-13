@@ -337,14 +337,35 @@ export function isCompactionDisabled(config = {}, env = process.env, settings) {
   return resolveCompactionMode(config, env, settings) === 'off';
 }
 
+/**
+ * Read a Context property without letting an unimplemented `inject` throw.
+ *
+ * Newer Cordis builds expose `ctx.root` (and sometimes `ctx.loader`) as
+ * injectable services: reading them from a plugin that does not list them in
+ * `inject` throws `cannot get property "<name>" without inject`. Resolution
+ * anchors are only hints, so a refused read must fall through, not abort.
+ */
+function tryRead(read) {
+  try {
+    return read();
+  } catch {
+    return undefined;
+  }
+}
+
 /** Resolve an ESM module across loader, baseUrl, and bare ESM import with fallthrough. */
 async function loadModule(ctx, specifier) {
   const attempts = [];
-  const loader = ctx.loader ?? ctx.root?.loader;
+  const loader = tryRead(() => ctx.loader) ?? tryRead(() => ctx.root?.loader);
   if (typeof loader?.import === 'function') {
     attempts.push(() => loader.import(specifier));
   }
-  for (const base of [ctx.baseUrl, ctx.root?.baseUrl].filter((v, i, a) => Boolean(v) && a.indexOf(v) === i)) {
+  const anchors = [
+    tryRead(() => ctx.baseUrl),
+    tryRead(() => ctx.root?.baseUrl),
+    tryRead(() => process.argv[1]),
+  ].filter((v, i, a) => Boolean(v) && a.indexOf(v) === i);
+  for (const base of anchors) {
     attempts.push(async () => {
       const resolveFrom = createRequire(base);
       const resolved = resolveFrom.resolve(specifier);
