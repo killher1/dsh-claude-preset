@@ -36,7 +36,9 @@
     "locale/*.json",
     "icon.svg",
     "README.md",
-    "LICENSE"
+    "LICENSE",
+    "screenshots.json",
+    "assets/*"
   ],
   "publishConfig": {
     "access": "public"
@@ -55,6 +57,9 @@
     "@deepseek-ai/dsh-compaction-basic": {
       "optional": true
     }
+  },
+  "scripts": {
+    "test": "node --test"
   },
   "dsh": {
     "bundle": {

@@ -46,8 +46,30 @@
             name: '@deepseek-ai/dsh-tool-schedule'
           - id: skill-filesystem
             name: '@deepseek-ai/dsh-skill-filesystem'
-            config:
-              customSkillDirs: !!js "(() => { try { const path = process.getBuiltinModule('node:path'); const mod = process.getBuiltinModule('node:module'); return [path.join(path.dirname(mod.createRequire(baseUrl).resolve('@deepseek-ai/dsh-agent-preset/package.json')), 'skills')]; } catch (err) { console.warn('[dsh-claude-preset] skill-filesystem: failed to resolve @deepseek-ai/dsh-agent-preset/package.json:', err?.message ?? String(err)); return []; } })()"
+            config: !!js |-
+              (() => {
+                try {
+                  const fs = process.getBuiltinModule('node:fs');
+                  const path = process.getBuiltinModule('node:path');
+                  const mod = process.getBuiltinModule('node:module');
+                  const bases = [];
+                  try { if (typeof baseUrl === 'string' && baseUrl) bases.push(baseUrl); } catch {}
+                  try { if (typeof ctx?.baseUrl === 'string' && ctx.baseUrl) bases.push(ctx.baseUrl); } catch {}
+                  try { const r = typeof ctx?.get === 'function' ? ctx.get('root') : undefined; if (typeof r?.baseUrl === 'string' && r.baseUrl) bases.push(r.baseUrl); } catch {}
+                  if (typeof process.argv[1] === 'string' && process.argv[1]) bases.push(process.argv[1]);
+                  for (const b of bases) {
+                    try {
+                      const pkg = mod.createRequire(b).resolve('@deepseek-ai/dsh-agent-preset/package.json');
+                      const dir = path.join(path.dirname(pkg), 'skills');
+                      if (fs.statSync(dir).isDirectory()) return { customSkillDirs: [dir] };
+                    } catch {}
+                  }
+                  console.warn('[dsh-claude-preset] skill-filesystem: could not resolve bundled skills; keeping default skill directories');
+                } catch (err) {
+                  console.warn('[dsh-claude-preset] skill-filesystem: failed to resolve bundled skills:', err?.message ?? String(err));
+                }
+                return {};
+              })()
           - id: tool-skill
             name: '@deepseek-ai/dsh-tool-skill'
           - id: command-goal
@@ -83,264 +105,12 @@
           - id: compaction
             name: cordis:group
             group: true
-            disabled: !!js |-
-              (() => {
-                try {
-                  const fs = process.getBuiltinModule('node:fs');
-                  const os = process.getBuiltinModule('node:os');
-                  const path = process.getBuiltinModule('node:path');
-                  const norm = (v) => {
-                    if (v === false) return 'off';
-                    if (v === true) return 'claude';
-                    if (typeof v !== 'string') return '';
-                    const s = v.trim().toLowerCase();
-                    if (['0', 'false', 'off', 'disabled', 'disable', 'none'].includes(s)) return 'off';
-                    if (['weave', 'dsh-compaction-weave', 'external'].includes(s)) return 'weave';
-                    if (['basic', 'dsh', 'default', 'native'].includes(s)) return 'basic';
-                    if (['claude', 'claude-code', 'true', '1', 'on', 'enabled', 'enable'].includes(s)) return 'claude';
-                    return '';
-                  };
-                  const d = String(process.env.DSH_CLAUDE_PRESET_DISABLE_COMPACTION ?? '').trim().toLowerCase();
-                  if (d && d !== '0' && d !== 'false' && d !== 'off') return true;
-                  const e = norm(process.env.DSH_CLAUDE_PRESET_COMPACTION);
-                  if (e) return e === 'off';
-                  const home = (process.env.DSH_HOME ?? '').trim() || path.join(os.homedir(), '.dsh');
-                  let mode = '';
-                  let dis = '';
-                  try {
-                    const raw = fs.readFileSync(path.join(home, 'settings.yaml'), 'utf8');
-                    const lines = raw.split(/\r?\n/);
-                    let inBlk = false;
-                    let ind = -1;
-                    for (const line of lines) {
-                      const t = line.trim();
-                      if (!t || t.startsWith('#')) continue;
-                      if (!inBlk) {
-                        if (/^claude-code-preset\s*:\s*(?:#.*)?$/.test(line)) inBlk = true;
-                        continue;
-                      }
-                      const m = /^(\s+)/.exec(line);
-                      if (!m) break;
-                      const cur = m[1].length;
-                      if (ind < 0) ind = cur;
-                      if (cur < ind) break;
-                      if (cur > ind) continue;
-                      const kv = /^\s*([A-Za-z0-9_-]+)\s*:\s*(.*)$/.exec(line);
-                      if (!kv) continue;
-                      let val = kv[2].trim();
-                      if ((val.startsWith('"') && val.includes('"', 1)) || (val.startsWith("'") && val.includes("'", 1))) {
-                        const q = val[0];
-                        val = val.slice(1, val.indexOf(q, 1));
-                      } else {
-                        const ci = val.search(/\s+#/);
-                        if (ci >= 0) val = val.slice(0, ci).trim();
-                      }
-                      if (kv[1] === 'compaction') mode = val;
-                      if (kv[1] === 'disableCompaction' || kv[1] === 'disable_compaction') dis = val;
-                    }
-                  } catch {}
-                  try {
-                    const j = JSON.parse(fs.readFileSync(path.join(home, 'claude-code-preset.json'), 'utf8'));
-                    if (j && typeof j === 'object' && !Array.isArray(j)) {
-                      if (j.compaction !== undefined) mode = j.compaction;
-                      if (j.disableCompaction !== undefined) dis = j.disableCompaction;
-                      else if (j.disable_compaction !== undefined) dis = j.disable_compaction;
-                    }
-                  } catch {}
-                  if (dis === true || ['true', '1', 'yes', 'on'].includes(String(dis).trim().toLowerCase())) return true;
-                  return norm(mode) === 'off';
-                } catch {
-                  return false;
-                }
-              })()
             isolate:
               compaction: true
               toolResultPruner: true
             config:
               - id: compaction-basic
                 name: 'dsh-claude-preset/compaction'
-              - id: command-compact
-                name: '@deepseek-ai/dsh-command-compact'
-                disabled: !!js |-
-                  (() => {
-                    try {
-                      const fs = process.getBuiltinModule('node:fs');
-                      const os = process.getBuiltinModule('node:os');
-                      const path = process.getBuiltinModule('node:path');
-                      const mod = process.getBuiltinModule('node:module');
-                      const norm = (v) => {
-                        if (v === false) return 'off';
-                        if (v === true) return 'claude';
-                        if (typeof v !== 'string') return '';
-                        const s = v.trim().toLowerCase();
-                        if (['0', 'false', 'off', 'disabled', 'disable', 'none'].includes(s)) return 'off';
-                        if (['weave', 'dsh-compaction-weave', 'external'].includes(s)) return 'weave';
-                        if (['basic', 'dsh', 'default', 'native'].includes(s)) return 'basic';
-                        if (['claude', 'claude-code', 'true', '1', 'on', 'enabled', 'enable'].includes(s)) return 'claude';
-                        return '';
-                      };
-                      const resolveMode = () => {
-                        const d = String(process.env.DSH_CLAUDE_PRESET_DISABLE_COMPACTION ?? '').trim().toLowerCase();
-                        if (d && d !== '0' && d !== 'false' && d !== 'off') return 'off';
-                        const e = norm(process.env.DSH_CLAUDE_PRESET_COMPACTION);
-                        if (e) return e;
-                        const home = (process.env.DSH_HOME ?? '').trim() || path.join(os.homedir(), '.dsh');
-                        let mode = '';
-                        let dis = '';
-                        try {
-                          const raw = fs.readFileSync(path.join(home, 'settings.yaml'), 'utf8');
-                          const lines = raw.split(/\r?\n/);
-                          let inBlk = false;
-                          let ind = -1;
-                          for (const line of lines) {
-                            const t = line.trim();
-                            if (!t || t.startsWith('#')) continue;
-                            if (!inBlk) {
-                              if (/^claude-code-preset\s*:\s*(?:#.*)?$/.test(line)) inBlk = true;
-                              continue;
-                            }
-                            const m = /^(\s+)/.exec(line);
-                            if (!m) break;
-                            const cur = m[1].length;
-                            if (ind < 0) ind = cur;
-                            if (cur < ind) break;
-                            if (cur > ind) continue;
-                            const kv = /^\s*([A-Za-z0-9_-]+)\s*:\s*(.*)$/.exec(line);
-                            if (!kv) continue;
-                            let val = kv[2].trim();
-                            if ((val.startsWith('"') && val.includes('"', 1)) || (val.startsWith("'") && val.includes("'", 1))) {
-                              const q = val[0];
-                              val = val.slice(1, val.indexOf(q, 1));
-                            } else {
-                              const ci = val.search(/\s+#/);
-                              if (ci >= 0) val = val.slice(0, ci).trim();
-                            }
-                            if (kv[1] === 'compaction') mode = val;
-                            if (kv[1] === 'disableCompaction' || kv[1] === 'disable_compaction') dis = val;
-                          }
-                        } catch {}
-                        try {
-                          const j = JSON.parse(fs.readFileSync(path.join(home, 'claude-code-preset.json'), 'utf8'));
-                          if (j && typeof j === 'object' && !Array.isArray(j)) {
-                            if (j.compaction !== undefined) mode = j.compaction;
-                            if (j.disableCompaction !== undefined) dis = j.disableCompaction;
-                            else if (j.disable_compaction !== undefined) dis = j.disable_compaction;
-                          }
-                        } catch {}
-                        if (dis === true || ['true', '1', 'yes', 'on'].includes(String(dis).trim().toLowerCase())) return 'off';
-                        return norm(mode) || 'claude';
-                      };
-                      if (resolveMode() !== 'weave') return false;
-                      const bases = [];
-                      try { if (typeof baseUrl === 'string' && baseUrl) bases.push(baseUrl); } catch {}
-                      try { if (typeof ctx?.baseUrl === 'string' && ctx.baseUrl) bases.push(ctx.baseUrl); } catch {}
-                      try { const r = typeof ctx?.get === 'function' ? ctx.get('root') : undefined; if (typeof r?.baseUrl === 'string' && r.baseUrl) bases.push(r.baseUrl); } catch {}
-                      if (typeof process.argv[1] === 'string' && process.argv[1]) bases.push(process.argv[1]);
-                      for (const b of bases) {
-                        try {
-                          mod.createRequire(b).resolve('dsh-compaction-weave/command-compact');
-                          return true;
-                        } catch {}
-                      }
-                      return false;
-                    } catch {
-                      return false;
-                    }
-                  })()
-              - id: command-compact-weave
-                name: 'dsh-compaction-weave/command-compact'
-                disabled: !!js |-
-                  (() => {
-                    try {
-                      const fs = process.getBuiltinModule('node:fs');
-                      const os = process.getBuiltinModule('node:os');
-                      const path = process.getBuiltinModule('node:path');
-                      const mod = process.getBuiltinModule('node:module');
-                      const norm = (v) => {
-                        if (v === false) return 'off';
-                        if (v === true) return 'claude';
-                        if (typeof v !== 'string') return '';
-                        const s = v.trim().toLowerCase();
-                        if (['0', 'false', 'off', 'disabled', 'disable', 'none'].includes(s)) return 'off';
-                        if (['weave', 'dsh-compaction-weave', 'external'].includes(s)) return 'weave';
-                        if (['basic', 'dsh', 'default', 'native'].includes(s)) return 'basic';
-                        if (['claude', 'claude-code', 'true', '1', 'on', 'enabled', 'enable'].includes(s)) return 'claude';
-                        return '';
-                      };
-                      const resolveMode = () => {
-                        const d = String(process.env.DSH_CLAUDE_PRESET_DISABLE_COMPACTION ?? '').trim().toLowerCase();
-                        if (d && d !== '0' && d !== 'false' && d !== 'off') return 'off';
-                        const e = norm(process.env.DSH_CLAUDE_PRESET_COMPACTION);
-                        if (e) return e;
-                        const home = (process.env.DSH_HOME ?? '').trim() || path.join(os.homedir(), '.dsh');
-                        let mode = '';
-                        let dis = '';
-                        try {
-                          const raw = fs.readFileSync(path.join(home, 'settings.yaml'), 'utf8');
-                          const lines = raw.split(/\r?\n/);
-                          let inBlk = false;
-                          let ind = -1;
-                          for (const line of lines) {
-                            const t = line.trim();
-                            if (!t || t.startsWith('#')) continue;
-                            if (!inBlk) {
-                              if (/^claude-code-preset\s*:\s*(?:#.*)?$/.test(line)) inBlk = true;
-                              continue;
-                            }
-                            const m = /^(\s+)/.exec(line);
-                            if (!m) break;
-                            const cur = m[1].length;
-                            if (ind < 0) ind = cur;
-                            if (cur < ind) break;
-                            if (cur > ind) continue;
-                            const kv = /^\s*([A-Za-z0-9_-]+)\s*:\s*(.*)$/.exec(line);
-                            if (!kv) continue;
-                            let val = kv[2].trim();
-                            if ((val.startsWith('"') && val.includes('"', 1)) || (val.startsWith("'") && val.includes("'", 1))) {
-                              const q = val[0];
-                              val = val.slice(1, val.indexOf(q, 1));
-                            } else {
-                              const ci = val.search(/\s+#/);
-                              if (ci >= 0) val = val.slice(0, ci).trim();
-                            }
-                            if (kv[1] === 'compaction') mode = val;
-                            if (kv[1] === 'disableCompaction' || kv[1] === 'disable_compaction') dis = val;
-                          }
-                        } catch {}
-                        try {
-                          const j = JSON.parse(fs.readFileSync(path.join(home, 'claude-code-preset.json'), 'utf8'));
-                          if (j && typeof j === 'object' && !Array.isArray(j)) {
-                            if (j.compaction !== undefined) mode = j.compaction;
-                            if (j.disableCompaction !== undefined) dis = j.disableCompaction;
-                            else if (j.disable_compaction !== undefined) dis = j.disable_compaction;
-                          }
-                        } catch {}
-                        if (dis === true || ['true', '1', 'yes', 'on'].includes(String(dis).trim().toLowerCase())) return 'off';
-                        return norm(mode) || 'claude';
-                      };
-                      if (resolveMode() !== 'weave') return true;
-                      const bases = [];
-                      try { if (typeof baseUrl === 'string' && baseUrl) bases.push(baseUrl); } catch {}
-                      try { if (typeof ctx?.baseUrl === 'string' && ctx.baseUrl) bases.push(ctx.baseUrl); } catch {}
-                      try { const r = typeof ctx?.get === 'function' ? ctx.get('root') : undefined; if (typeof r?.baseUrl === 'string' && r.baseUrl) bases.push(r.baseUrl); } catch {}
-                      if (typeof process.argv[1] === 'string' && process.argv[1]) bases.push(process.argv[1]);
-                      for (const b of bases) {
-                        try {
-                          mod.createRequire(b).resolve('dsh-compaction-weave/command-compact');
-                          return false;
-                        } catch {}
-                      }
-                      return true;
-                    } catch {
-                      return true;
-                    }
-                  })()
-              - id: tool-result-pruner
-                name: '@deepseek-ai/dsh-compaction-tool-result-pruner'
-                config:
-                  thresholdChars: 8192
-                  headChars: 4096
-                  tailChars: 1024
           - id: delegation
             name: cordis:group
             group: true

@@ -80,11 +80,11 @@ dsh plugin --profile web add dsh-claude-preset
   - `claude` / `true`（默认）：启用 Claude Code 9 段式结构化压缩。
   - `weave`：将压缩与 `/compact` 扩展命令直接交由 `dsh-compaction-weave` 接管（适合同时启用了 `dsh-compaction-weave` 的用户）。
   - `basic`：使用 DSH 原生基础压缩（`BasicCompactionEngine`）。
-  - `off` / `false`：彻底关闭预设内的压缩分组（包含 `tool-result-pruner` 与 `/compact` 引擎，适合与 `billion-context` 等独立压缩代理搭配使用）。
+  - `off` / `false`：不注册预设的压缩引擎、`tool-result-pruner` 与 `/compact` 命令（适合与 `billion-context` 等独立压缩代理搭配使用）。
 - **方式二：环境变量**
-  - 启动 DSH 前设置 `DSH_CLAUDE_PRESET_COMPACTION=weave`（或 `basic` / `off` / `claude`），或设置 `DSH_CLAUDE_PRESET_DISABLE_COMPACTION=1` 直接关闭压缩分组。
+  - 启动 DSH 前设置 `DSH_CLAUDE_PRESET_COMPACTION=weave`（或 `basic` / `off` / `claude`），或设置 `DSH_CLAUDE_PRESET_DISABLE_COMPACTION=1` 停止注册压缩引擎、pruner 与手动压缩命令。
 - **方式三：插件配置**
-  - 在 `compaction-basic` 的 `config` 中设置 `mode`（`'weave' | 'basic' | 'off' | 'claude'`）、`enabled: false`（关闭挂载）或 `auto: false`（仅关闭自动触发，保留 `/compact`）。
+  - 在 `compaction-basic` 的 `config` 中设置 `mode`（`'weave' | 'basic' | 'off' | 'claude'`）、`enabled: false`（停止注册）；引擎、pruner 与 `/compact` 命令遵循同一个配置。`auto: false`（仅关闭自动触发，保留 `/compact`）仍传入底层引擎。
 
 ---
 
@@ -100,7 +100,7 @@ dsh plugin --profile web add dsh-claude-preset
 3. **Plan Mode 规划增强（`cordis.patch.yml`）**
    - 将 `plan-mode` 的引导模板对齐 Claude Code 的计划结构（`Context` → 单一推荐方案 → 关键文件 → 复用工具 → `Verification` 验证闭环）。
 4. **9 段式上下文压缩（`compaction.js` + `cordis.patch.yml`）**
-   - 在隔离的 `compaction` 分组内继承 `BasicCompactionEngine`，保留 DSH 压缩阈值与检查点锁，将压缩指令替换为 Claude Code 9 段式结构化摘要，自动剥离 `<analysis>...</analysis>` 过程草稿，并在无法加载基类时输出告警并安全降级。
+   - 在隔离的 `compaction` 分组内继承 `BasicCompactionEngine`，保留 DSH 压缩阈值与检查点锁，将压缩指令替换为 Claude Code 9 段式结构化摘要，自动剥离 `<analysis>...</analysis>` 过程草稿，并在无法加载基类时输出告警并跳过引擎与依赖它的命令/pruner 注册。
 
 ---
 
@@ -175,11 +175,11 @@ If you also use `dsh-compaction-weave`, `billion-context`, or another context-ma
   - `claude` / `true` (default): Claude Code 9-section structured compaction.
   - `weave`: delegates compaction and `/compact` subcommands directly to `dsh-compaction-weave`.
   - `basic`: uses DSH's native `BasicCompactionEngine`.
-  - `off` / `false`: disables the entire isolated `compaction` group (for plugins such as `billion-context`).
+  - `off` / `false`: skips engine, pruner and manual command registration in the isolated `compaction` group (for plugins such as `billion-context`).
 - **Option 2: Environment variable**
   Set `DSH_CLAUDE_PRESET_COMPACTION=weave` (or `basic` / `off` / `claude`), or `DSH_CLAUDE_PRESET_DISABLE_COMPACTION=1` before starting DSH.
 - **Option 3: Plugin config**
-  Set `mode`, `enabled: false` (disables registration), or `auto: false` (keeps `/compact`) on `compaction-basic`.
+  Set `mode` or `enabled: false` (disables registration) on `compaction-basic`; engine, pruner and manual command share the resolved mode. `auto: false` is forwarded to the engine (keeps `/compact`).
 
 ### What It Changes
 
@@ -193,7 +193,7 @@ If you also use `dsh-compaction-weave`, `billion-context`, or another context-ma
 3. **Plan mode (`cordis.patch.yml`)**:
    - Incorporates Claude Code's plan-writing structure (`Context`, single recommended approach, critical files, reused utilities, `Verification`) while preserving DSH's `exit_plan_mode` / `ask_user_question` / `todo_write` mechanics.
 4. **Context compaction (`compaction.js` + `cordis.patch.yml`)**:
-   - Subclasses `BasicCompactionEngine` inside the isolated `compaction` group (`isolate: { compaction: true, toolResultPruner: true }`) to swap in Claude Code's 9-section compaction prompt, stripping `<analysis>...</analysis>` and unwrapping `<summary>...</summary>`, with warning + graceful fallback if `@deepseek-ai/dsh-compaction-basic` cannot be loaded.
+   - Subclasses `BasicCompactionEngine` inside the isolated `compaction` group (`isolate: { compaction: true, toolResultPruner: true }`) to swap in Claude Code's 9-section compaction prompt, stripping `<analysis>...</analysis>` and unwrapping `<summary>...</summary>`, with a warning and no engine-dependent command/pruner registration if `@deepseek-ai/dsh-compaction-basic` cannot be loaded.
 
 ### Prompt Provenance
 
