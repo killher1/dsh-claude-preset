@@ -147,20 +147,39 @@ export function extractSummaryBlocks(blocks) {
   return blocks;
 }
 
-/**
- * Replace only the trailing `user` compaction directive message while keeping all
- * preceding `input.messages` untouched by reference for KV-cache prefix alignment.
+/** Known native directive from dsh-compaction-basic 0.3.0-rc.5.
+ * Match the complete message, not a substring that a real user could quote.
  */
+const NATIVE_COMPACTION_DIRECTIVE = [
+  'You are performing a CONTEXT CHECKPOINT COMPACTION. Create a handoff summary for another LLM that will resume the task.',
+  '',
+  'Include:',
+  '- Current progress and key decisions made',
+  '- Important context, constraints, or user preferences',
+  '- What remains to be done (clear next steps)',
+  '- Any critical data, examples, or references needed to continue',
+  '',
+  'Be concise, structured, and focused on helping the next LLM seamlessly continue the work.',
+  '',
+  '- Output only the checkpoint text: do not call any tool.',
+  '- If the conversation contains an earlier <compacted-summary> block, preserve facts that are still true and merge newer information into this summary instead of copying it forward.',
+  '',
+].join('\n');
+
+/** Replace the known native trailing directive; otherwise append without losing history. */
 export function replaceTrailingCompactionInstruction(messages, instruction = CLAUDE_CODE_COMPACTION_INSTRUCTION) {
-  if (!Array.isArray(messages) || messages.length === 0) return messages;
-  const copy = [...messages];
-  const lastIndex = copy.length - 1;
-  const last = copy[lastIndex];
-  if (last?.role !== 'user') return copy;
-  copy[lastIndex] = Object.freeze({
-    ...last,
-    content: Object.freeze([{ type: 'text', text: instruction }]),
-  });
+  const content = Object.freeze([Object.freeze({ type: 'text', text: instruction })]);
+  const directiveMessage = Object.freeze({ role: 'user', content });
+  const copy = Array.isArray(messages) ? [...messages] : [];
+  const last = copy[copy.length - 1];
+  const text = last?.role === 'user' && Array.isArray(last.content) && last.content.length === 1
+    && last.content[0]?.type === 'text' && typeof last.content[0]?.text === 'string'
+    ? last.content[0].text : undefined;
+  if (text?.trim() === NATIVE_COMPACTION_DIRECTIVE.trim()) {
+    copy[copy.length - 1] = Object.freeze({ ...last, content });
+  } else {
+    copy.push(directiveMessage);
+  }
   return copy;
 }
 
@@ -422,20 +441,41 @@ async function loadBasicCompactionEngine(ctx) {
 /** Mount a compaction engine plugin and await Cordis readiness if supported. */
 async function mountCompactionPlugin(ctx, PluginClass, basicConfig) {
   const child = ctx.plugin(PluginClass, basicConfig);
-  if (typeof child?.await === 'function') {
-    await child.await();
-  } else if (typeof child?.then === 'function') {
-    await child;
+  try {
+    if (typeof child?.await === 'function') {
+      await child.await();
+    } else if (typeof child?.then === 'function') {
+      await child;
+    }
+    // Cordis 4.2 Fiber.await() settles even when required services are absent
+    // (PENDING = 0). Don't leave a pending child that marks the preset broken.
+    if (child?.state === 0 && typeof child.dispose === 'function') {
+      throw new Error('plugin is waiting for required services');
+    }
+  } catch (error) {
+    if (typeof child?.dispose === 'function') await child.dispose();
+    throw error;
   }
 }
 
+/** Normalize function or module-exported Cordis plugins. */
+function asPlugin(plugin) {
+  if (typeof plugin === 'function') return plugin;
+  if (!plugin || typeof plugin !== 'object') return undefined;
+  if (typeof plugin.apply === 'function') {
+    return { name: plugin.name, inject: plugin.inject, reusable: plugin.reusable, Config: plugin.Config, apply: plugin.apply };
+  }
+  if (plugin.default !== undefined && plugin.default !== plugin) return asPlugin(plugin.default);
+  return undefined;
+}
+
+const PRUNER_SPECIFIER = '@deepseek-ai/dsh-compaction-tool-result-pruner';
+const BASIC_COMMAND_SPECIFIER = '@deepseek-ai/dsh-command-compact';
+const WEAVE_COMMAND_SPECIFIER = 'dsh-compaction-weave/command-compact';
+
 /**
- * Mount the selected compaction service inside the calling isolated compaction group.
- * Supports `claude` (default 9-section Claude Code compaction), `weave`
- * (delegates to `dsh-compaction-weave/engine`), `basic` (DSH native compaction),
- * and `off` (disabled for compatibility with plugins such as `billion-context`).
- * @param ctx - Cordis context inside the isolated `compaction` group.
- * @param config - `BasicCompactionConfig` passed through from preset/profile config, plus optional `enabled` / `mode` / `compaction`.
+ * Resolve the engine, pruner and manual command together inside the isolated group.
+ * No dependent plugin is mounted when the engine cannot be loaded or mounted.
  */
 export async function apply(ctx, config = {}) {
   const logInfo = (...args) => (typeof ctx.logger?.info === 'function' ? ctx.logger.info(...args) : console.info(...args));
@@ -447,69 +487,59 @@ export async function apply(ctx, config = {}) {
     return;
   }
 
-  // Strip plugin-only keys so BasicCompactionEngine's strict config key check does not reject them.
   const { enabled: _enabled, mode: _mode, compaction: _compaction, ...basicConfig } = config ?? {};
-
+  let effectiveMode = mode;
+  let Engine;
   try {
     if (mode === 'weave') {
-      const { mod: weaveMod, error: weaveError } = await loadModule(ctx, COMPACTION_WEAVE_ENGINE_SPECIFIER);
-      const weavePlugin = weaveMod?.default ?? (typeof weaveMod?.apply === 'function' ? weaveMod : undefined);
-      if (weavePlugin !== undefined) {
-        logInfo(`compaction-claude-code: delegating compaction to ${COMPACTION_WEAVE_ENGINE_SPECIFIER} (mode=weave)`);
-        await mountCompactionPlugin(ctx, weavePlugin, basicConfig);
+      const { mod, error } = await loadModule(ctx, COMPACTION_WEAVE_ENGINE_SPECIFIER);
+      Engine = asPlugin(mod?.default) ?? asPlugin(mod);
+      if (Engine) {
+        logInfo(`compaction-claude-code: using ${COMPACTION_WEAVE_ENGINE_SPECIFIER}`);
+      } else {
+        logWarn(`compaction-claude-code: weave unavailable (${error ?? 'not found'}); falling back to native DSH BasicCompactionEngine.`);
+        effectiveMode = 'basic';
+      }
+    }
+    if (!Engine) {
+      const { Base, error } = await loadBasicCompactionEngine(ctx);
+      if (typeof Base !== 'function') {
+        logWarn(`compaction-claude-code: unable to load ${COMPACTION_BASIC_SPECIFIER} (${error ?? 'unknown error'}); skipping compaction registration.`);
         return;
       }
-      const weaveDetail = weaveError instanceof Error ? weaveError.message : String(weaveError ?? 'not found');
-      logWarn(
-        `compaction-claude-code: mode=weave requested, but ${COMPACTION_WEAVE_ENGINE_SPECIFIER} could not be loaded (${weaveDetail}); ` +
-        'falling back to native DSH BasicCompactionEngine.',
-      );
-      const { Base: FallbackBase, error: fallbackError } = await loadBasicCompactionEngine(ctx);
-      if (typeof FallbackBase !== 'function') {
-        const detail = fallbackError instanceof Error ? fallbackError.message : String(fallbackError ?? 'unknown error');
-        const msg = `compaction-claude-code: unable to load fallback ${COMPACTION_BASIC_SPECIFIER} (${detail})`;
-        logWarn(msg);
-        throw new Error(msg, fallbackError instanceof Error ? { cause: fallbackError } : undefined);
+      if (effectiveMode === 'basic') {
+        Engine = Base;
+      } else if (typeof Base.prototype?.summarize !== 'function') {
+        logWarn('compaction-claude-code: summarize unavailable; falling back to native compaction.');
+        Engine = Base;
+      } else {
+        Engine = createClaudeCodeCompactionEngineClass(Base);
       }
-      await mountCompactionPlugin(ctx, FallbackBase, basicConfig);
-      return;
     }
-
-    const { Base, error } = await loadBasicCompactionEngine(ctx);
-    if (typeof Base !== 'function') {
-      const detail = error instanceof Error ? error.message : String(error ?? 'unknown error');
-      const msg = `compaction-claude-code: unable to load ${COMPACTION_BASIC_SPECIFIER} (${detail})`;
-      logWarn(msg);
-      throw new Error(msg, error instanceof Error ? { cause: error } : undefined);
-    }
-
-    if (mode === 'basic') {
-      logInfo('compaction-claude-code: using native DSH BasicCompactionEngine (mode=basic)');
-      await mountCompactionPlugin(ctx, Base, basicConfig);
-      return;
-    }
-
-    if (safeProp(ctx, 'compactionWeaveGate') !== undefined) {
-      logInfo(
-        'compaction-claude-code: detected dsh-compaction-weave; currently using Claude Code 9-section compaction. ' +
-        'Set {"compaction": "weave"} (or "off") in ~/.dsh/claude-code-preset.json or ~/.dsh/settings.yaml to switch.',
-      );
-    }
-
-    if (typeof Base.prototype?.summarize !== 'function') {
-      logWarn(
-        `compaction-claude-code: ${COMPACTION_BASIC_SPECIFIER}'s BasicCompactionEngine.prototype.summarize is missing; ` +
-        'falling back to default DSH compaction.',
-      );
-      await mountCompactionPlugin(ctx, Base, basicConfig);
-      return;
-    }
-
-    const ClaudeCodeCompactionEngine = createClaudeCodeCompactionEngineClass(Base);
-    await mountCompactionPlugin(ctx, ClaudeCodeCompactionEngine, basicConfig);
+    await mountCompactionPlugin(ctx, Engine, basicConfig);
   } catch (error) {
-    const detail = error instanceof Error ? error.message : String(error);
-    logWarn(`compaction-claude-code: failed to initialize compaction (${detail})`);
-    throw error;
+    logWarn(`compaction-claude-code: failed to initialize compaction (${error}); skipping dependent plugins.`);
+    return;
   }
+
+  // Optional dependencies fail independently. A missing/broken pruner should not
+  // prevent a valid manual command from being registered.
+  async function mountOptional(specifier, config, pick) {
+    try {
+      const { mod, error } = await loadModule(ctx, specifier);
+      const plugin = pick(mod);
+      if (plugin === undefined) {
+        logWarn(`compaction-claude-code: optional ${specifier} unavailable (${error ?? 'no plugin export'}).`);
+        return;
+      }
+      await mountCompactionPlugin(ctx, plugin, config);
+    } catch (error) {
+      logWarn(`compaction-claude-code: optional ${specifier} failed to initialize (${error}).`);
+    }
+  }
+
+  await mountOptional(PRUNER_SPECIFIER, { thresholdChars: 8192, headChars: 4096, tailChars: 1024 },
+    (mod) => asPlugin(mod?.default) ?? asPlugin(mod?.ToolResultPruner) ?? asPlugin(mod));
+  await mountOptional(effectiveMode === 'weave' ? WEAVE_COMMAND_SPECIFIER : BASIC_COMMAND_SPECIFIER,
+    undefined, (mod) => asPlugin(mod?.default) ?? asPlugin(mod));
 }
