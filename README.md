@@ -56,7 +56,8 @@ dsh plugin --profile web add dsh-claude-preset
 > - `dsh plugin` 底层调用 `pnpm`，若未安装请先执行 `npm install -g pnpm`。
 > - 若使用 **DSH 桌面端（Electron）**，`dsh plugin --profile desktop` 会提示由桌面端独立管理，请在桌面端界面内的插件管理 / 插件市场中安装。
 > - 如需在本地自行打补丁且避免随 npm 自动更新被覆盖，请锁定版本安装：`dsh plugin add dsh-claude-preset@1.0.4`。
-> - 兼容 **DeepSeek Harness 0.2.2 与 0.3.0**（含 Cordis 4.2 严格 `inject`、作用域工具注册表、`tool-cordis` / `tool-document` / `tool-office` 自动探测）。
+> - 兼容 **DeepSeek Harness 0.2.2、0.3.0 与 0.4.x**（含 Cordis 4.2 严格 `inject`、作用域工具注册表、`tool-cordis` / `tool-document` / `tool-office` 自动探测）。
+> - **DSH 0.4 兼容说明**：DSH 0.4 移除了 `workflow-ptc` 与 `tool-workflow` 模块。预设会先探测宿主是否仍提供这两个模块：0.2 / 0.3 上继续启用 workflow 工具；0.4.x 上自动禁用这两行，不再出现 `agent-preset/invalid`，其余子代理、计划模式、工具描述与上下文压缩能力不受影响。
 
 ---
 
@@ -101,6 +102,8 @@ dsh plugin --profile web add dsh-claude-preset
    - 将 `plan-mode` 的引导模板对齐 Claude Code 的计划结构（`Context` → 单一推荐方案 → 关键文件 → 复用工具 → `Verification` 验证闭环）。
 4. **9 段式上下文压缩（`compaction.js` + `cordis.patch.yml`）**
    - 在隔离的 `compaction` 分组内继承 `BasicCompactionEngine`，保留 DSH 压缩阈值与检查点锁，将压缩指令替换为 Claude Code 9 段式结构化摘要，自动剥离 `<analysis>...</analysis>` 过程草稿，并在无法加载基类时输出告警并安全降级。
+5. **DSH 0.4 workflow 模块兼容（`cordis.patch.yml`）**
+   - 为 `workflow-ptc`、`tool-workflow` 增加与 `tool-cordis` / `tool-office` 同款的 `!!js` 模块探测：宿主仍提供 `@deepseek-ai/dsh-workflow-ptc` / `@deepseek-ai/dsh-tool-workflow` 时保持启用，模块已被移除（DSH 0.4+）时仅禁用对应两行，避免整个预设因引用已移除模块而加载失败。
 
 ---
 
@@ -153,7 +156,8 @@ dsh plugin --profile web add dsh-claude-preset
 2. Start a new session and select **Claude Code** (`Claude Code 预设`) from the agent preset selector.
 3. The plugin is layered onto the target profile as a bundle without modifying your DSH installation directory.
 4. If you maintain local modifications and want to avoid automatic npm updates overwriting them, pin the version: `dsh plugin add dsh-claude-preset@1.0.4`.
-5. Compatible with **DeepSeek Harness 0.2.2 and 0.3.0** (Cordis 4.2 strict `inject`, scoped tool registry, and auto-detected `tool-cordis` / `tool-document` / `tool-office`).
+5. Compatible with **DeepSeek Harness 0.2.2, 0.3.0 and 0.4.x** (Cordis 4.2 strict `inject`, scoped tool registry, and auto-detected `tool-cordis` / `tool-document` / `tool-office`).
+6. **DSH 0.4 compatibility note**: DSH 0.4 removed the `workflow-ptc` and `tool-workflow` modules. The preset probes whether the host still provides those modules: workflow tools stay enabled on 0.2 / 0.3, while only those two rows are disabled on 0.4.x. This prevents `agent-preset/invalid` without affecting subagents, plan mode, tool descriptions, or compaction.
 
 #### Disabling or Switching Compaction (`dsh-compaction-weave` / `billion-context`)
 
@@ -194,6 +198,8 @@ If you also use `dsh-compaction-weave`, `billion-context`, or another context-ma
    - Incorporates Claude Code's plan-writing structure (`Context`, single recommended approach, critical files, reused utilities, `Verification`) while preserving DSH's `exit_plan_mode` / `ask_user_question` / `todo_write` mechanics.
 4. **Context compaction (`compaction.js` + `cordis.patch.yml`)**:
    - Subclasses `BasicCompactionEngine` inside the isolated `compaction` group (`isolate: { compaction: true, toolResultPruner: true }`) to swap in Claude Code's 9-section compaction prompt, stripping `<analysis>...</analysis>` and unwrapping `<summary>...</summary>`, with warning + graceful fallback if `@deepseek-ai/dsh-compaction-basic` cannot be loaded.
+5. **DSH 0.4 workflow module compatibility (`cordis.patch.yml`)**:
+   - Adds the same `!!js` module probe used by `tool-cordis` / `tool-office` to `workflow-ptc` and `tool-workflow`: both rows stay enabled while the host ships `@deepseek-ai/dsh-workflow-ptc` / `@deepseek-ai/dsh-tool-workflow`, and only those rows are disabled once the modules are absent (DSH 0.4+), so the preset no longer fails to load as a whole.
 
 ### Prompt Provenance
 
