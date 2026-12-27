@@ -365,10 +365,52 @@
                   toolName: subagent_fork
               - id: workflow-ptc
                 name: '@deepseek-ai/dsh-workflow-ptc'
+                disabled: !!js |-
+                  (() => {
+                    try {
+                      const mod = process.getBuiltinModule('node:module');
+                      const bases = [];
+                      try { if (typeof baseUrl === 'string' && baseUrl) bases.push(baseUrl); } catch {}
+                      try { if (typeof ctx?.baseUrl === 'string' && ctx.baseUrl) bases.push(ctx.baseUrl); } catch {}
+                      try { const r = typeof ctx?.get === 'function' ? ctx.get('root') : undefined; if (typeof r?.baseUrl === 'string' && r.baseUrl) bases.push(r.baseUrl); } catch {}
+                      if (typeof process.argv[1] === 'string' && process.argv[1]) bases.push(process.argv[1]);
+                      for (const b of bases) {
+                        try {
+                          const r = mod.createRequire(b);
+                          try { r.resolve('@deepseek-ai/dsh-workflow-ptc/package.json'); return false; } catch {}
+                          try { r.resolve('@deepseek-ai/dsh-workflow-ptc'); return false; } catch {}
+                        } catch {}
+                      }
+                      return true;
+                    } catch {
+                      return true;
+                    }
+                  })()
                 config:
                   provider: spawn
               - id: tool-workflow
                 name: '@deepseek-ai/dsh-tool-workflow'
+                disabled: !!js |-
+                  (() => {
+                    try {
+                      const mod = process.getBuiltinModule('node:module');
+                      const bases = [];
+                      try { if (typeof baseUrl === 'string' && baseUrl) bases.push(baseUrl); } catch {}
+                      try { if (typeof ctx?.baseUrl === 'string' && ctx.baseUrl) bases.push(ctx.baseUrl); } catch {}
+                      try { const r = typeof ctx?.get === 'function' ? ctx.get('root') : undefined; if (typeof r?.baseUrl === 'string' && r.baseUrl) bases.push(r.baseUrl); } catch {}
+                      if (typeof process.argv[1] === 'string' && process.argv[1]) bases.push(process.argv[1]);
+                      for (const b of bases) {
+                        try {
+                          const r = mod.createRequire(b);
+                          try { r.resolve('@deepseek-ai/dsh-tool-workflow/package.json'); return false; } catch {}
+                          try { r.resolve('@deepseek-ai/dsh-tool-workflow'); return false; } catch {}
+                        } catch {}
+                      }
+                      return true;
+                    } catch {
+                      return true;
+                    }
+                  })()
           - id: tool-ask-user
             name: '@deepseek-ai/dsh-tool-ask-user'
           - id: tool-todo
