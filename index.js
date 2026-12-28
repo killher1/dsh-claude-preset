@@ -123,6 +123,12 @@ export function apply(ctx) {
 
     const readToolDef = (toolName, scope) => {
       try {
+        // DSH 0.4 renamed the scope-layer lookup from `registered` to
+        // `getRegistration`. Keep the older names as fallbacks so this still
+        // reads the right definition on older hosts.
+        if (typeof shadowCtx.tools.getRegistration === 'function') {
+          return shadowCtx.tools.getRegistration(toolName, scope);
+        }
         if (typeof shadowCtx.tools.registered === 'function') {
           return shadowCtx.tools.registered(toolName, scope);
         }

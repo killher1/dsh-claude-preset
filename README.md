@@ -2,6 +2,19 @@
 
 > **中文** | [English](#english)
 
+> **DeepSeek Harness 0.4 compatibility.** This version targets DSH `0.4.0-rc.1` and fixes the preset
+> failing to mount (which also prevented historical sessions recorded with the `claude-code` preset from
+> resuming):
+> - removed `@deepseek-ai/dsh-workflow-ptc` and `@deepseek-ai/dsh-tool-workflow` (deleted in DSH
+>   `0.3.0-rc.3`) and their `workflowEngine` isolate;
+> - removed the retired `@deepseek-ai/dsh-tool-office` row (Office tooling is supplied by the host's
+>   `office-kit` / `skill-office` plugins in DSH 0.4);
+> - tool-definition lookups now prefer `ctx.tools.getRegistration()` on DSH 0.4, with the old
+>   `tools.registered()` / `tools.get()` fallbacks kept for older hosts;
+> - declared `engines.dsh: ^0.4.0-rc.1` and bumped the version to `1.0.5`.
+>
+> 预设 ID 仍为 `claude-code`，因此已记录该预设的历史会话可继续恢复。
+
 为 [DeepSeek Harness (DSH)](https://github.com/deepseek-ai/deepseek-harness) 打造的 **Claude Code 智能体预设插件**。  
 将 Claude Code 的行为系统提示词、11 项核心工具描述（其中 `pwsh`/`bash` 采用原生描述 + 追加合并，保留沙箱与提权规则；`glob`/`grep` 保持原生以保留溢出写盘）、Plan Mode 规划结构与 9 段式上下文压缩无缝接入 DSH，同时保留 DSH 原生的沙箱策略、扩展工具与运行时上下文。
 
@@ -55,8 +68,8 @@ dsh plugin --profile web add dsh-claude-preset
 > **注意**：
 > - `dsh plugin` 底层调用 `pnpm`，若未安装请先执行 `npm install -g pnpm`。
 > - 若使用 **DSH 桌面端（Electron）**，`dsh plugin --profile desktop` 会提示由桌面端独立管理，请在桌面端界面内的插件管理 / 插件市场中安装。
-> - 如需在本地自行打补丁且避免随 npm 自动更新被覆盖，请锁定版本安装：`dsh plugin add dsh-claude-preset@1.0.4`。
-> - 兼容 **DeepSeek Harness 0.2.2 与 0.3.0**（含 Cordis 4.2 严格 `inject`、作用域工具注册表、`tool-cordis` / `tool-document` / `tool-office` 自动探测）。
+> - 如需在本地自行打补丁且避免随 npm 自动更新被覆盖，请锁定版本安装：`dsh plugin add dsh-claude-preset@1.0.5`。
+> - 兼容 **DeepSeek Harness 0.4.0-rc.1**（`engines.dsh: ^0.4.0-rc.1`）；不再引用 0.4 已移除的 workflow 与 `tool-office` 包。
 
 ---
 
@@ -152,8 +165,8 @@ dsh plugin --profile web add dsh-claude-preset
 1. Restart `dsh web` (or your DSH host) so both the host and browser client load the plugin.
 2. Start a new session and select **Claude Code** (`Claude Code 预设`) from the agent preset selector.
 3. The plugin is layered onto the target profile as a bundle without modifying your DSH installation directory.
-4. If you maintain local modifications and want to avoid automatic npm updates overwriting them, pin the version: `dsh plugin add dsh-claude-preset@1.0.4`.
-5. Compatible with **DeepSeek Harness 0.2.2 and 0.3.0** (Cordis 4.2 strict `inject`, scoped tool registry, and auto-detected `tool-cordis` / `tool-document` / `tool-office`).
+4. If you maintain local modifications and want to avoid automatic npm updates overwriting them, pin the version: `dsh plugin add dsh-claude-preset@1.0.5`.
+5. Compatible with **DeepSeek Harness 0.4.0-rc.1** (`engines.dsh: ^0.4.0-rc.1`); removed references to the retired workflow and `tool-office` packages.
 
 #### Disabling or Switching Compaction (`dsh-compaction-weave` / `billion-context`)
 
