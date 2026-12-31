@@ -1,6 +1,6 @@
 {
   "name": "dsh-claude-preset",
-  "version": "1.0.4",
+  "version": "1.1.0",
   "description": "Claude Code agent preset for DeepSeek Harness",
   "keywords": [
     "dsh",
@@ -21,6 +21,7 @@
   "type": "module",
   "exports": {
     ".": "./index.js",
+    "./register": "./register.js",
     "./compaction": "./compaction.js",
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg",
@@ -29,6 +30,7 @@
   },
   "files": [
     "index.js",
+    "register.js",
     "prompt-text.js",
     "tool-descriptions.js",
     "compaction.js",
