@@ -123,6 +123,9 @@ export function apply(ctx) {
 
     const readToolDef = (toolName, scope) => {
       try {
+        if (typeof shadowCtx.tools.getRegistration === 'function') {
+          return shadowCtx.tools.getRegistration(toolName, scope);
+        }
         if (typeof shadowCtx.tools.registered === 'function') {
           return shadowCtx.tools.registered(toolName, scope);
         }
